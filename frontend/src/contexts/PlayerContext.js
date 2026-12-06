@@ -70,6 +70,7 @@ import {
   readFavoriteStatus,
 } from '../services/favoriteStatus';
 import { currentLyricIndexAt, hasUsableLyrics, parseLRC, stripPlaceholderLyrics } from './playerLyrics.mjs';
+import { createStartupTimeline, markStartupStage } from './playerStartupTimeline.js';
 import {
   LYRICS_PROGRESS_INTERVAL_MS,
   liveLyricsPosition,
@@ -181,6 +182,10 @@ const WebPlayerProvider = ({ children }) => {
   const [sleepStopAfterTrack, setSleepStopAfterTrackState] = useState(loadStopAfterTrackPreference);
   const audioRef = useRef(null);
   const playbackPageIDRef = useRef('');
+  // 启动到出声的计时(2026-12「手机启动好久才能播放」)。
+  // 只读不改行为:各阶段在对应时机 mark 一次,诊断事件里以相对毫秒上报。
+  // 见 playerStartupTimeline.js 与 docs/startup-latency-mobile.md。
+  const startupTimelineRef = useRef(createStartupTimeline());
   const playbackBundleRef = useRef('');
   const playbackDeviceInfoRef = useRef('');
   const queueRef = useRef([]); // 当前播放队列(ref,供 next/prev 等回调读取免闭包陈旧)
@@ -257,7 +262,16 @@ const WebPlayerProvider = ({ children }) => {
     mediaSessionState: globalThis.navigator?.mediaSession?.playbackState || '',
     wasDiscarded: Boolean(globalThis.document?.wasDiscarded),
     deviceInfo: playbackDeviceInfoRef.current,
+    startupTimeline: startupTimelineRef.current,
   }), []);
+
+  // 首次提交 = React 树已挂载(Provider 已就位)。这是「JS 执行完 → 界面可用」
+  // 的分界,与 jsStart(模块开始求值)之间的差就是首屏成本。
+  // 空依赖只跑一次;markStartupStage 内部也只认第一次,重复调用无副作用。
+  useEffect(() => {
+    markStartupStage(startupTimelineRef.current, 'providerMount');
+    markStartupStage(startupTimelineRef.current, 'playerReady');
+  }, []);
 
   useEffect(() => { nowPlayingRef.current = nowPlaying; }, [nowPlaying]);
   useEffect(() => { sleepTimerRef.current = sleepTimer; }, [sleepTimer]);
@@ -1120,6 +1134,10 @@ const WebPlayerProvider = ({ children }) => {
     const audio = event?.currentTarget || audioRef.current;
     if (!isCurrentAudioEvent(audio, playSeqRef.current, cur)) return;
     setIsPaused(false);
+    // 首次真正出声的时刻。放在事件里而不是渲染里:这是音频元素真在播
+    // (readyState>=3 且未暂停)的唯一可信信号,首帧渲染不代表出声。
+    markStartupStage(startupTimelineRef.current, 'firstPlaying');
+    markStartupStage(startupTimelineRef.current, 'firstAudio');
     reportPlaybackDiagnostic(buildPlayerDiagnostic({
       event: 'playing',
       audio,

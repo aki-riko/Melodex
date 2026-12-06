@@ -51,6 +51,13 @@ var allowedPlaybackDiagnosticEvents = map[string]struct{}{
 	// 这三件事只有原生侧知道,必须由 Kotlin 回填后经此通道落到服务端日志。
 	"seek_requested": {},
 	"seek_settled":   {},
+	// 启动耗时取证(2026-12 排查「手机客户端启动后好久才能播放」)。
+	//
+	// 真机实测已否掉"播放器慢":进程创建到原生 prepare 只用 622ms,
+	// 按播放到 AudioTrack.start 只有 3ms。所以"好久"发生在启动各阶段之间的空档,
+	// 而此前的诊断通道里安卓端只有 seek_requested,没有一条启动计时,
+	// 以至于空档在哪根本无法判断。这条事件由前端在**首次真正出声**时发一次。
+	"startup_ready": {},
 }
 
 type playbackDiagnosticRequest struct {
@@ -93,6 +100,14 @@ type playbackDiagnosticRequest struct {
 	SeekPositionMs  int64  `json:"seek_position_ms"`  // seek 之前的 currentPosition
 	Seekable        string `json:"seekable"`          // "true"/"false"/"" 未知;false 时 seekTo 会退化
 	MediaItemType   string `json:"media_item_type"`   // "audio/flac"/"audio/mp4a|mp4a.40.2"...判断容器格式
+	// ---- 启动耗时字段(2026-12) ----
+	// 统一是「距前端模块开始求值的相对毫秒」,0 表示该阶段未发生(不是耗时 0)。
+	// 相减即可看出空档落在哪两段之间:jsStart→provider(prepare)→first_audio(真出声)。
+	StartupJsMs           int64 `json:"startup_js_ms"`            // 模块求值时刻(performance.now 口径,通常几百)
+	StartupProviderMs     int64 `json:"startup_provider_ms"`      // Provider 首次提交
+	StartupPlayerReadyMs  int64 `json:"startup_player_ready_ms"`  // 播放器就绪
+	StartupFirstPlayingMs int64 `json:"startup_first_playing_ms"` // 首次进入播放中(Web 侧 audio 事件)
+	StartupFirstAudioMs   int64 `json:"startup_first_audio_ms"`   // ★ 首次真正出声 —— 用户体感的分界
 }
 
 func cleanPlaybackDiagnosticText(value string, max int) string {
@@ -123,7 +138,7 @@ func RegisterPlaybackDiagnosticRoutes(api *gin.RouterGroup) {
 		}
 
 		log.Printf(
-			"player-diagnostic user_id=%d event=%s page_id=%s bundle=%s audio_slot=%s active_slot=%s standby_slot=%s media_state=%s discarded=%t activation_supported=%t activation_active=%t activation_ever=%t page_elapsed_ms=%.0f device=%s source=%s song_id=%s next_source=%s next_song_id=%s seq=%s source_kind=%s visibility=%s reason=%s mode=%s queue=%d time=%.1f/%.1f buffered_end=%.1f paused=%t ended=%t ready=%d network=%d seek_req_ms=%d seek_applied_ms=%d seek_dur_ms=%d seek_pos_ms=%d seekable=%s item_type=%s ua=%s",
+			"player-diagnostic user_id=%d event=%s page_id=%s bundle=%s audio_slot=%s active_slot=%s standby_slot=%s media_state=%s discarded=%t activation_supported=%t activation_active=%t activation_ever=%t page_elapsed_ms=%.0f device=%s source=%s song_id=%s next_source=%s next_song_id=%s seq=%s source_kind=%s visibility=%s reason=%s mode=%s queue=%d time=%.1f/%.1f buffered_end=%.1f paused=%t ended=%t ready=%d network=%d seek_req_ms=%d seek_applied_ms=%d seek_dur_ms=%d seek_pos_ms=%d seekable=%s item_type=%s startup_js_ms=%d startup_provider_ms=%d startup_player_ready_ms=%d startup_first_playing_ms=%d startup_first_audio_ms=%d ua=%s",
 			currentUserID(c),
 			req.Event,
 			cleanPlaybackDiagnosticText(req.PageID, 80),
@@ -161,6 +176,11 @@ func RegisterPlaybackDiagnosticRoutes(api *gin.RouterGroup) {
 			req.SeekPositionMs,
 			cleanPlaybackDiagnosticText(req.Seekable, 8),
 			cleanPlaybackDiagnosticText(req.MediaItemType, 24),
+			req.StartupJsMs,
+			req.StartupProviderMs,
+			req.StartupPlayerReadyMs,
+			req.StartupFirstPlayingMs,
+			req.StartupFirstAudioMs,
 			cleanPlaybackDiagnosticText(c.Request.UserAgent(), 180),
 		)
 		c.Status(http.StatusNoContent)

@@ -26,6 +26,7 @@ import {
   nativePlaybackSnapshot,
   nativeSeekDiagnostic,
 } from './nativePlayback.js';
+import { createStartupTimeline, markStartupStage, startupDiagnosticFields } from './playerStartupTimeline.js';
 
 const VOLUME_KEY = 'melodex_volume';
 const MODE_KEY = 'melodex_play_mode';
@@ -54,6 +55,12 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
   const [sleepRemainingMs, setSleepRemainingMs] = useState(0);
   const [sleepStopAfterTrack, setSleepStopAfterTrackState] = useState(loadStopAfterTrackPreference);
   const audioRef = useRef(null);
+  // 启动计时(2026-12「手机启动好久才能播放」)。见 playerStartupTimeline.js。
+  // 安卓端诊断此前只有 seek_requested 一种事件,完全没有启动耗时,
+  // 导致"好久"到底是哪一段一直靠猜 —— 这里补上。
+  const startupTimelineRef = useRef(createStartupTimeline());
+  // 启动耗时只上报一次(见 applyNativeState 末尾),用 ref 防重复。
+  const startupReportedRef = useRef(false);
   const queueRef = useRef([]);
   const nowPlayingRef = useRef(null);
   const modeRef = useRef(mode);
@@ -130,6 +137,11 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
 
   const applyNativeState = useCallback((rawState) => {
     const snapshot = nativePlaybackSnapshot(rawState, queueRef.current);
+    // 首次真正出声:原生明确回报 isPlaying=true 才算。
+    // 不能用 playWhenReady 或进度>0 代替 —— 前者只表示"想播",
+    // 后者在 prepare 早期就可能有值。只有 isPlaying 代表解码器已在出音频。
+    // 上报只在这一处、且只发一次(见本函数末尾)。
+    if (snapshot.isPlaying) markStartupStage(startupTimelineRef.current, 'firstAudio');
     if (snapshot.song) {
       const changed = songIdentityKey(nowPlayingRef.current || {}) !== songIdentityKey(snapshot.song);
       nowPlayingRef.current = snapshot.song;
@@ -172,6 +184,23 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
       setSleepRemainingMs(0);
       NativePlayback.setStopAfterCurrent({ enabled: false }).catch((error) => console.warn('恢复连续播放模式失败', error));
       setNotice('睡眠定时已在本曲结束后停止播放。');
+    }
+
+    // 启动耗时上报:**只发一次**,在首次真正出声那一刻。
+    //
+    // 为什么不放进 applyNativeState 的常规诊断里:原生每 500ms 推一次状态,
+    // 那样一条启动数据会变成几十条重复日志,反而把真正的空档淹掉。
+    // 也不在"队列恢复完"就报 —— 恢复完不等于出声,而用户抱怨的正是"不出声"。
+    if (snapshot.isPlaying && !startupReportedRef.current) {
+      startupReportedRef.current = true;
+      reportPlaybackDiagnostic({
+        event: 'startup_ready',
+        source: snapshot.song?.source || '',
+        song_id: snapshot.song?.id ? String(snapshot.song.id) : '',
+        current_time: snapshot.progress.cur,
+        duration: snapshot.progress.dur,
+        ...startupDiagnosticFields(startupTimelineRef.current),
+      }).catch((error) => console.debug('启动计时上报失败', error));
     }
   }, [recordStartedSong, savePlayback]);
 

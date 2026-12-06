@@ -243,6 +243,14 @@ assert.deepEqual(
     user_activation_has_been_active: true,
     page_elapsed_ms: 901000,
     device_info: 'model=test-phone;platform_version=15',
+    // 启动计时(2026-12):未传 timeline 时五个字段固定为 0。
+    // 这里显式写出来而不是删掉,是为了让"缺省值"也成为契约的一部分 ——
+    // 后端 ShouldBindJSON 对缺字段不报错,一旦前端漏发,日志只会静默显示 0。
+    startup_js_ms: 0,
+    startup_provider_ms: 0,
+    startup_player_ready_ms: 0,
+    startup_first_playing_ms: 0,
+    startup_first_audio_ms: 0,
   },
   '锁屏续播诊断应包含当前/下一首和媒体状态且不依赖 React state',
 );

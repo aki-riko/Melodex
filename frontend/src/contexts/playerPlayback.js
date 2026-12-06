@@ -1,3 +1,5 @@
+import { startupDiagnosticFields } from './playerStartupTimeline.js';
+
 export const shouldPreferPlaybackCache = ({
   offline = false,
   visibilityState = globalThis.document?.visibilityState || 'visible',
@@ -80,7 +82,13 @@ export const buildPlaybackDiagnostic = ({
   userActivation = globalThis.navigator?.userActivation,
   pageElapsedMs = globalThis.performance?.now?.(),
   deviceInfo = '',
+  // 启动计时(2026-12 排查「手机启动好久才能播放」)。
+  // 由 playerStartupTimeline.js 整理成 5 个「距 JS 开始执行」的相对毫秒。
+  // 缺省空对象:所有字段上报 0(三态里的「未发生」),不影响既有调用点。
+  startupTimeline = null,
 }) => ({
+  // 启动计时必须排在前面展开:它是纯新增字段,不覆盖下面任何既有键。
+  ...startupDiagnosticFields(startupTimeline),
   event,
   source: song?.source || '',
   song_id: song?.id || '',
