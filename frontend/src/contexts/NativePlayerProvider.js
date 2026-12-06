@@ -142,6 +142,16 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
     // 后者在 prepare 早期就可能有值。只有 isPlaying 代表解码器已在出音频。
     // 上报只在这一处、且只发一次(见本函数末尾)。
     if (snapshot.isPlaying) markStartupStage(startupTimelineRef.current, 'firstAudio');
+
+    // 用户请求播放的时刻。**原生侧必须在这里判,不能只靠 JS 的 togglePlay**:
+    // 真机实测(2026-12-07)用媒体键 volume/keyevent 85 触发时,走的是
+    // 原生 MediaSession 回调,根本不经过 JS 的 togglePlay —— 第一版就因此
+    // 漏记了 playRequest(startup_play_request_ms 恒为 0)。
+    // 判据用 playWhenReady 由 false→true 的首次翻转,因为那正是"有人要它播"。
+    // markStartupStage 只认第一次,所以后续暂停/继续不会覆盖。
+    if (snapshot.playWhenReady) {
+      markStartupStage(startupTimelineRef.current, 'playRequest');
+    }
     if (snapshot.song) {
       const changed = songIdentityKey(nowPlayingRef.current || {}) !== songIdentityKey(snapshot.song);
       nowPlayingRef.current = snapshot.song;
@@ -204,6 +214,17 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
     }
   }, [recordStartedSong, savePlayback]);
 
+  // Provider 挂载 + 播放器就绪。
+  //
+  // ★ 这两处是本鱼第一版漏掉的(2026-12-07 部署后真机实测抓出:
+  //   startup_provider_ms 与 startup_player_ready_ms 恒为 0)。
+  //   原因很直白 —— 只在 Web 侧写了 mark,原生侧压根没调。
+  //   原生 Provider 里"播放器就绪"的语义与 Web 不同:它不是 audio 元素能播,
+  //   而是**原生 controller 已连上**(addListener 成功挂上),所以标在 connect 之后。
+  useEffect(() => {
+    markStartupStage(startupTimelineRef.current, 'providerMount');
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     const handles = [];
@@ -219,6 +240,8 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
         }
       });
       handles.push(errorHandle);
+      // 监听真的挂上了 = 原生 controller 可用,这才是原生侧的"播放器就绪"。
+      if (!cancelled) markStartupStage(startupTimelineRef.current, 'playerReady');
     };
     connect().catch((error) => setNotice(`连接原生播放器失败：${error?.message || error}`));
     return () => {

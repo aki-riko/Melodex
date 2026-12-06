@@ -150,11 +150,32 @@ assert.match(nativeProvider, /startupDiagnosticFields\(/, '原生 Provider 必�
 assert.match(nativeProvider, /'firstAudio'/, '原生 Provider 必须记录首次出声时刻');
 assert.match(nativeProvider, /'playRequest'/, '原生 Provider 必须记录用户请求播放 —— 否则起播成本与启动成本分不开');
 
+// ★ 六个阶段必须**逐个**在两个 Provider 里都有着落。
+//
+// 这条是本鱼用真机换来的:2026-12-07 部署后实测,startup_provider_ms 与
+// startup_player_ready_ms 恒为 0 —— 因为只给 Web 侧写了 mark,原生侧压根没调。
+// 光断言"存在 markStartupStage 调用"是不够的,必须逐阶段点名。
+for (const stage of ['providerMount', 'playerReady', 'playRequest', 'firstAudio']) {
+  assert.match(
+    nativeProvider,
+    new RegExp(`markStartupStage\\([^)]*'${stage}'`),
+    `原生 Provider 必须记录 '${stage}' 阶段 —— 漏一个就是该字段恒为 0,而接口照样返回 204,`
+    + '看起来"上报成功"实际什么都没量到(2026-12-07 真机实测踩到过)',
+  );
+}
+
 const webProvider = await readFile(
   new URL('../src/contexts/PlayerContext.js', import.meta.url),
   'utf8',
 );
 assert.match(webProvider, /markStartupStage\(/, 'Web Provider 同样要记录 —— 否则只有安卓有数据,无法对照');
+for (const stage of ['providerMount', 'playerReady', 'playRequest', 'firstPlaying', 'firstAudio']) {
+  assert.match(
+    webProvider,
+    new RegExp(`markStartupStage\\([^)]*'${stage}'`),
+    `Web Provider 必须记录 '${stage}' 阶段`,
+  );
+}
 
 // 这一节验**运行时行为**,不验源码字面量:字段经 startupDiagnosticFields() 展开注入,
 // 源码里不会出现 `startup_js_ms` 这种字面量键名(用正则查它只会误报)。
