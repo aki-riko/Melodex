@@ -27,6 +27,10 @@ LOGGER = logging.getLogger(__name__)
 # 与 Go 侧 core.providerSearchTypeLyric 对应: 按歌词片段检索。
 LYRIC_SEARCH_TYPE = 7
 
+# 酷狗 isoriginal 的"原唱"取值(实测 2026-12 直连 mobilecdn: 晴天/周杰伦=1,
+# 童声版/翻唱/Live/改编=0)。0 里也包含原唱本人的 Live/伴奏版本, 因此只认 1。
+KUGOU_IS_ORIGINAL = 1
+
 # 已知的"上游自己变了"的源:失败原因写清楚, 免得只留一句 'NoneType' 让人去猜。
 SOURCE_FAILURE_HINTS = {
     "apple": (
@@ -84,6 +88,14 @@ def song_to_payload(song: Any, source: str, rank: int) -> dict[str, Any]:
         extra["play_auth"] = strict_string(raw_data.get("play_auth"))
     if ext in {"flac", "wav", "alac", "ape", "wv", "tta", "dsf", "dff"}:
         extra["has_lossless"] = "1"
+    # 原唱标记: 快照把酷狗搜索响应的原始条目原样塞在 raw_data['search'] 里, 其中
+    # `isoriginal` 是酷狗自己的标注(实测 2026-12: 晴天/周杰伦=1, 童声版/翻唱/Live=0)。
+    # 只认 ==1; 0 一律不写 —— 0 里混着原唱本人的 Live/伴奏版, 标成"非原唱"会误伤。
+    if source == "kugou" and isinstance(raw_data, dict):
+        kugou_search = raw_data.get("search")
+        if isinstance(kugou_search, dict):
+            if strict_integer(kugou_search.get("isoriginal")) == KUGOU_IS_ORIGINAL:
+                extra["is_original"] = "1"
     return {
         "id": strict_string(raw.get("identifier")),
         "name": strict_string(raw.get("song_name")),

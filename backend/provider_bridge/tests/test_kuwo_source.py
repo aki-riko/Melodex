@@ -346,6 +346,47 @@ class ChorusTests(unittest.TestCase):
         self.assertEqual(free["extra"]["chorus_end_ms"], "135159")
 
 
+class OriginalSongTests(unittest.TestCase):
+    """originalsongtype → extra["is_original"]。
+
+    实测(2026-12 直连 kuwo): 晴天/周杰伦=1, 孤勇者/陈奕迅=1, 告白气球/周杰伦=1;
+    而翻唱、Live、KTV伴奏、DJ 版清一色是 0。
+
+    ★ 关键边界: **0 不等于"别人翻唱"** —— 原唱本人的 Live/伴奏版同样是 0。
+    所以 0 一律不写任何徽章键, 只认 1。真机反例:
+        「晴天 (Live) / 周杰伦」originalsongtype=0
+        「晴天 (KTV版伴奏) / 周杰伦」originalsongtype=0
+    把这两条标成"翻唱"就是错的, 所以本模块只做"原唱"单向标注。
+    """
+
+    def _item(self, value):
+        return {
+            "SONGNAME": "晴天", "ARTIST": "周杰伦", "MUSICRID": "MUSIC_228908",
+            "DURATION": "269", "fpay": "0", "PAY": "8913032",
+            "MINFO": "level:p,bitrate:320,format:mp3,size:10.29Mb",
+            "originalsongtype": value,
+        }
+
+    def test_originalsongtype_one_marks_original(self):
+        payload = kuwo_source.build_payload(self._item("1"), {}, 0)
+        self.assertEqual(payload["extra"].get("is_original"), "1")
+
+    def test_zero_and_int_forms_do_not_mark(self):
+        """0 不标(其中混着原唱本人的 Live/伴奏), 别的值也不标。"""
+        for value in ("0", 0, "2", "", None, "x"):
+            payload = kuwo_source.build_payload(self._item(value), {}, 0)
+            self.assertNotIn(
+                "is_original", payload["extra"],
+                f"originalsongtype={value!r} 不该写 is_original",
+            )
+
+    def test_field_absent_does_not_break(self):
+        item = self._item("1")
+        item.pop("originalsongtype")
+        payload = kuwo_source.build_payload(item, {}, 0)
+        self.assertNotIn("is_original", payload["extra"])
+
+
 class SearchTests(unittest.TestCase):
     def test_paid_song_is_invalid_and_not_resolved(self):
         """付费曲连取址请求都不该发(省往返 + 防误收片段)。"""

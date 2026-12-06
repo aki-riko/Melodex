@@ -209,6 +209,11 @@ def request_levels() -> list[str]:
 PROVIDER_COMMIT = "b4cecd9d450ede6f5c8d4df08763668256dfee58"
 LOSSLESS_EXTENSIONS = {"flac", "wav", "alac", "ape", "wv", "tta", "dsf", "dff"}
 
+# originCoverType 的"原唱"取值。官方文档(网易云对外数据接口 origin-data/api-interface):
+#   0 = 未知, 1 = 原唱, 2 = 翻唱。
+# 实测 cloudsearch(pc) 与 song/detail 都会带这个字段(2026-12 本地直连确认)。
+ORIGIN_COVER_TYPE_ORIGINAL = 1
+
 
 def _eapi_params(song_id: str, level: str | None = None) -> str:
     """用快照的 EapiCryptoUtils 加密参数(快照只被 import, 不修改)。"""
@@ -270,6 +275,15 @@ def _cookies_for(cookie: str) -> str:
         if separator and name.strip():
             cookies[name.strip()] = value.strip()
     return "; ".join(f"{name}={value}" for name, value in cookies.items())
+
+
+def _is_original_cover_type(value: Any) -> bool:
+    """originCoverType 是否明确表示"原唱"。
+
+    只认 1(官方文档: 0=未知 / 1=原唱 / 2=翻唱)。0 与 2 一律 False ——
+    原则是"宁可漏标, 不可错标": 一个写错的「原唱」徽章比没有徽章糟得多。
+    """
+    return strict_integer(value) == ORIGIN_COVER_TYPE_ORIGINAL
 
 
 def _artists(raw: dict[str, Any]) -> str:
@@ -457,6 +471,13 @@ def build_payload(
         "provider": "charles-musicdl",
         "provider_commit": PROVIDER_COMMIT,
     }
+    # 原唱标记: 网易自己在响应里带 originCoverType, 枚举含义有官方文档
+    # (sublicense-doc/open-doc/origin-data/api-interface):
+    #   0 = 未知, 1 = 原唱, 2 = 翻唱。
+    # 只把"确定是原唱"写成 is_original=1; 其余一律不写 —— 前端按"有才显示"处理,
+    # 于是未知/翻唱都不会出现徽章, 不会把不确定的东西说成确定。
+    if _is_original_cover_type(raw.get("originCoverType")):
+        extra["is_original"] = "1"
     if ext in LOSSLESS_EXTENSIONS:
         extra["has_lossless"] = "1"
     # 时长口径: 旧搜索接口用 `duration`, cloudsearch(pc) 用 `dt`, 详情接口又回到

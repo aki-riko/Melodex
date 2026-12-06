@@ -47,6 +47,7 @@
     "test:search-suggest": "node scripts/searchSuggestions.test.mjs",
     "test:pending-sources": "node scripts/pendingSourcesPoll.test.mjs",
     "test:source-labels": "node scripts/sourceLabels.test.mjs",
+    "test:original-badge": "node scripts/originalSongBadge.test.mjs",
     "test:menu": "node scripts/menuPosition.test.mjs",
     "test:overlay": "node scripts/overlayPortal.test.mjs",
     "test:source-boundary": "node scripts/sourceBoundary.test.mjs",

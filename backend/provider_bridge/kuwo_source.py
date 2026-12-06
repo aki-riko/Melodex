@@ -77,6 +77,8 @@ DURATION_TOLERANCE_RATIO = 0.10
 
 PROVIDER_COMMIT = "b4cecd9d450ede6f5c8d4df08763668256dfee58"
 LOSSLESS_EXTENSIONS = {"flac", "wav", "alac", "ape", "wv", "tta", "dsf", "dff"}
+# 酷我 originalsongtype 的"原唱"取值(实测 2026-12: 晴天/周杰伦=1, Live/伴奏/翻唱=0)。
+KUWO_ORIGINAL_SONG_TYPE = 1
 # 只认这些"通用解码器能放"的格式。酷我的 mgg/mflac/mmp4/zp 是**加密专有容器**,
 # 必须靠酷我自己的解密器才能还原成音频, ffmpeg/浏览器都打不开 —— 实测把它们交给
 # ffprobe 直接报 "Invalid data found when processing input", 播放必然失败。
@@ -352,6 +354,13 @@ def build_payload(
     }
     if ext in LOSSLESS_EXTENSIONS:
         extra["has_lossless"] = "1"
+    # 原唱标记: 酷我搜索响应自带 originalsongtype。
+    # 实测(2026-12 本地直连): 1 = 原唱(晴天/周杰伦、孤勇者/陈奕迅、告白气球/周杰伦),
+    # 0 = 非原唱版本 —— 注意 **0 不等于"别人翻唱"**: 原唱本人的 Live / KTV伴奏 /
+    # 网友改编也都是 0。所以这里只在 ==1 时写 is_original, 绝不把 0 写进任何表征
+    # "翻唱"的键, 否则《晴天 (Live) / 周杰伦》会被标成翻唱。
+    if strict_integer(item.get("originalsongtype")) == KUWO_ORIGINAL_SONG_TYPE:
+        extra["is_original"] = "1"
     if _is_paid_item(item):
         # 付费曲无 cookie 必然只有试听片段; 明确标记, 前端据此提示"需登录会员"。
         extra["needs_vip"] = "1"

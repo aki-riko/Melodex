@@ -113,6 +113,48 @@ class ProviderBridgeTests(unittest.TestCase):
         self.assertIn("Referer", song["extra"]["download_headers"])
         self.assertEqual(song["extra"]["play_auth"], "soda-auth")
 
+
+class KugouOriginalSongTests(unittest.TestCase):
+    """酷狗 isoriginal → extra["is_original"](只对 kugou 源生效)。
+
+    快照把酷狗搜索响应的原始条目原样存进 raw_data['search'], isoriginal 在里面。
+    实测(2026-12 直连 mobilecdn): 晴天/周杰伦=1; Live/童声版/改编/DJ版=0。
+
+    ★ 0 同样不等于"别人翻唱": 「晴天 (Live) / 周杰伦」也是 0, 所以只认 1。
+    """
+
+    @staticmethod
+    def _song(raw_search):
+        return {
+            "identifier": "abc123",
+            "song_name": "晴天",
+            "singers": "周杰伦",
+            "album": "叶惠美",
+            "duration_s": 269,
+            "ext": "mp3",
+            "download_url": "https://example.invalid/a.mp3",
+            "raw_data": {"search": raw_search},
+        }
+
+    def test_isoriginal_one_marks_original(self):
+        song = song_to_payload(self._song({"isoriginal": 1}), "kugou", 0)
+        self.assertEqual(song["extra"].get("is_original"), "1")
+
+    def test_zero_or_absent_does_not_mark(self):
+        for value in (0, "0", 2, None, ""):
+            song = song_to_payload(self._song({"isoriginal": value}), "kugou", 0)
+            self.assertNotIn(
+                "is_original", song["extra"],
+                f"isoriginal={value!r} 不该写 is_original",
+            )
+        # raw_data 里没有 search(例如酷我/QQ 的形态)时同样不能炸。
+        self.assertNotIn("is_original", song_to_payload(self._song(None), "kugou", 0)["extra"])
+
+    def test_other_sources_ignore_kugou_field(self):
+        """别的源即使 raw_data 里碰巧有 isoriginal, 也不该被当成酷狗的标记。"""
+        song = song_to_payload(self._song({"isoriginal": 1}), "qq", 0)
+        self.assertNotIn("is_original", song["extra"])
+
     def test_search_uses_whitelisted_source(self):
         with tempfile.TemporaryDirectory() as work_dir:
             result = search(

@@ -439,6 +439,25 @@ class PayloadTests(unittest.TestCase):
         item = netease_source.build_payload(raw, {}, {"url": "https://m8.music.126.net/stream", "type": "flac"}, 0)
         self.assertEqual(item["ext"], "flac")
 
+    def test_origin_cover_type_marks_original_only_when_one(self):
+        """originCoverType=1 才写 is_original; 0(未知)与 2(翻唱)都不写。
+
+        网易官方文档: 0=未知 / 1=原唱 / 2=翻唱。判据必须"宁可漏标不可错标" ——
+        把一个翻唱标成「原唱」比不给徽章糟得多, 所以只有确定时的 1 才算数。
+        """
+        base = SEARCH_PAYLOAD["result"]["songs"][1]
+        resolution = {"url": "https://m8.music.126.net/x/y.mp3", "size": 1, "br": 320000, "type": "mp3"}
+
+        original = netease_source.build_payload({**base, "originCoverType": 1}, {}, resolution, 0)
+        self.assertEqual(original["extra"].get("is_original"), "1")
+
+        for value in (0, 2, 3, None, ""):
+            item = netease_source.build_payload({**base, "originCoverType": value}, {}, resolution, 0)
+            self.assertNotIn(
+                "is_original", item["extra"],
+                f"originCoverType={value!r} 时不得写 is_original(只有 1 是原唱)",
+            )
+
 
 class SearchByLyricTests(unittest.TestCase):
     def _search(self, **kwargs):

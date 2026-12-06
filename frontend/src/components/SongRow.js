@@ -80,6 +80,19 @@ const instrumentalLabelOf = (song) => {
   return null;
 };
 
+// 是否被平台标为「原唱」。
+//
+// 数据来源(都是**平台一手标注**, 不是猜的):
+//   · 网易 originCoverType=1(官方文档: 0=未知/1=原唱/2=翻唱)
+//   · 酷狗 isoriginal=1
+//   · 酷我 originalsongtype=1
+//   · 以上都没有时(QQ/咪咕/汽水), 后端按「歌名+歌手」严格反查网易补上
+// 统一由后端写进 extra.is_original="1"。
+//
+// ★ 只标"原唱", 不标"翻唱": 各家的"非原唱"值里混着原唱本人的 Live/伴奏版本
+// (实测「晴天 (Live) / 周杰伦」isoriginal=0), 标成翻唱就是错标。
+const isOriginalSong = (song) => String(song?.extra?.is_original ?? '').trim() === '1';
+
 const CoverThumb = ({ song, size = 44 }) => {
   const [failed, setFailed] = useState(false);
   const url = coverProxyUrl(song);
@@ -214,6 +227,7 @@ const SongRow = ({
 }) => {
   const rowSong = useMemo(() => normalizeSong(song), [song]);
   const instrumentalLabel = instrumentalLabelOf(rowSong);
+  const originalSong = isOriginalSong(rowSong);
   const { setAddTarget } = useCollections();
   const { user, offline } = useAuth();
   const { isDownloaded, downloadedCopy } = useServerDownloads();
@@ -532,6 +546,14 @@ const SongRow = ({
                 避免 375px 下把信息区挤成三四行。 */}
             {vipOnly && (
               <Badge tone="vip" title={vipHintText}>VIP</Badge>
+            )}
+            {/* 「原唱」徽章: 手机上也要显示。
+                理由同 VIP —— 它回答的是"这一条是不是我要的那首歌", 是**决策信息**:
+                同名的伴奏/翻唱/DJ版在列表里紧挨着, 不标就只能点进去听才发现不是原版。
+                数据来自平台一手标注(见 isOriginalSong 的注释), 反查补的也算, 都已严格校过。
+                放在音质徽章之前: "是不是原唱"比"多大码率"更靠前影响选择。 */}
+            {originalSong && (
+              <Badge tone="ok" title="平台标注为原唱（非翻唱 / 非伴奏）">原唱</Badge>
             )}
             {q && <Badge tone={q.tone} title={q.title}>{q.label}</Badge>}
             {instrumentalLabel && <Badge tone="warn" className="hidden lg:inline-flex">{instrumentalLabel}</Badge>}
