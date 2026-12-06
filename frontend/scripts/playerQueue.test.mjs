@@ -249,6 +249,7 @@ assert.deepEqual(
     startup_js_ms: 0,
     startup_provider_ms: 0,
     startup_player_ready_ms: 0,
+    startup_play_request_ms: 0,
     startup_first_playing_ms: 0,
     startup_first_audio_ms: 0,
   },

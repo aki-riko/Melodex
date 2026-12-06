@@ -297,6 +297,11 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
   const next = useCallback(() => NativePlayback.next().catch((error) => setNotice(`切换下一首失败：${error?.message || error}`)), []);
   const prev = useCallback(() => NativePlayback.previous().catch((error) => setNotice(`切换上一首失败：${error?.message || error}`)), []);
   const togglePlay = useCallback(() => {
+    // 用户**明确请求播放**的时刻。冷启动恢复后状态是 PAUSED,
+    // 这一下通常是用户发现没声音后手动点的 —— 只有记下它,才能把
+    // "启动成本"(到点播放为止)与"起播成本"(点播到出声)分开。
+    // 只认第一次:后续暂停/继续与启动无关,不该污染这条基线。
+    if (isPaused) markStartupStage(startupTimelineRef.current, 'playRequest');
     const operation = isPaused ? NativePlayback.play() : NativePlayback.pause();
     operation.catch((error) => setNotice(`播放控制失败：${error?.message || error}`));
   }, [isPaused]);

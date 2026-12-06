@@ -34,10 +34,19 @@ export const STARTUP_JS_MARK = (() => {
 })();
 
 // 各阶段的名义时间戳(performance.now 口径)。0 表示未记录。
+//
+// playRequest 这个阶段是**必需的,不是锦上添花**:
+// 真机实测冷启动恢复后状态是 PAUSED,App 自己不发起播放,要用户再点一次。
+// 若只有 firstAudio,这个数里会混进"用户发现要点播放"的那段时间 ——
+// 采出来的值既可能是"启动慢",也可能是"用户没意识到要点",无法区分。
+// 有了 playRequest 就能拆成两段:
+//   启动成本   = playRequest - jsStart
+//   起播成本   = firstAudio  - playRequest
 export const createStartupTimeline = () => ({
   jsStart: STARTUP_JS_MARK,
   providerMount: 0,
   playerReady: 0,
+  playRequest: 0,
   firstPlaying: 0,
   firstAudio: 0,
 });
@@ -78,6 +87,7 @@ export const startupDiagnosticFields = (timeline) => {
     startup_js_ms: base,
     startup_provider_ms: elapsedSinceJsStart('providerMount'),
     startup_player_ready_ms: elapsedSinceJsStart('playerReady'),
+    startup_play_request_ms: elapsedSinceJsStart('playRequest'),
     startup_first_playing_ms: elapsedSinceJsStart('firstPlaying'),
     startup_first_audio_ms: elapsedSinceJsStart('firstAudio'),
   };

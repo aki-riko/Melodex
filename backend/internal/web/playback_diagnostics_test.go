@@ -126,13 +126,14 @@ func TestPlaybackDiagnosticAcceptsStartupTimeline(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{
 		"event":"startup_ready","source":"qq","song_id":"song-1",
 		"startup_js_ms":412,"startup_provider_ms":688,
-		"startup_player_ready_ms":1450,"startup_first_playing_ms":2100,
-		"startup_first_audio_ms":2360
+		"startup_player_ready_ms":1450,"startup_play_request_ms":1900,
+		"startup_first_playing_ms":2100,"startup_first_audio_ms":2360
 	}`), &decoded); err != nil {
 		t.Fatalf("启动计时载荷无法解析: %v", err)
 	}
 	if decoded.StartupJsMs != 412 || decoded.StartupProviderMs != 688 ||
-		decoded.StartupPlayerReadyMs != 1450 || decoded.StartupFirstPlayingMs != 2100 ||
+		decoded.StartupPlayerReadyMs != 1450 || decoded.StartupPlayRequestMs != 1900 ||
+		decoded.StartupFirstPlayingMs != 2100 ||
 		decoded.StartupFirstAudioMs != 2360 {
 		t.Fatalf("启动计时字段未被接收(说明 json tag 与结构体不同步): %+v", decoded)
 	}

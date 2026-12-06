@@ -44,7 +44,7 @@ import {
   markStartupStage(timeline, 'notAStage', 123);
   assert.deepEqual(
     Object.keys(timeline).sort(),
-    ['firstAudio', 'firstPlaying', 'jsStart', 'playerReady', 'providerMount'],
+    ['firstAudio', 'firstPlaying', 'jsStart', 'playRequest', 'playerReady', 'providerMount'],
     '拼错阶段名必须被无声忽略,不能污染时间线对象',
   );
 }
@@ -76,15 +76,24 @@ import {
   timeline.jsStart = 300;
   markStartupStage(timeline, 'providerMount', 420);
   markStartupStage(timeline, 'playerReady', 650);
+  markStartupStage(timeline, 'playRequest', 800);
   markStartupStage(timeline, 'firstPlaying', 900);
   markStartupStage(timeline, 'firstAudio', 1180);
   assert.deepEqual(startupDiagnosticFields(timeline), {
     startup_js_ms: 300,
     startup_provider_ms: 120,
     startup_player_ready_ms: 350,
+    startup_play_request_ms: 500,
     startup_first_playing_ms: 600,
     startup_first_audio_ms: 880,
   }, '所有阶段必须换算成「距 JS 开始」的相对毫秒,否则没法直接相减看空档');
+
+  // 这两段差异是本模块存在的意义:启动成本 vs 起播成本。
+  // 注意字段已是相对 jsStart 的值,所以启动成本直接就是 play_request 本身,
+  // 再减一次 jsStart 会把基准扣两遍(本鱼第一版就写错在这里,被门禁当场抓出)。
+  const f = startupDiagnosticFields(timeline);
+  assert.equal(f.startup_play_request_ms, 500, '启动成本 = 请求播放(已是相对 jsStart)');
+  assert.equal(f.startup_first_audio_ms - f.startup_play_request_ms, 380, '起播成本 = 出声 − 请求播放');
 }
 
 // ---- 5. 未发生的阶段必须是 0,不能是负数或 NaN ----
@@ -109,6 +118,7 @@ import {
       startup_js_ms: 0,
       startup_provider_ms: 0,
       startup_player_ready_ms: 0,
+      startup_play_request_ms: 0,
       startup_first_playing_ms: 0,
       startup_first_audio_ms: 0,
     },
@@ -138,6 +148,7 @@ const nativeProvider = await readFile(
 assert.match(nativeProvider, /markStartupStage\(/, '原生 Provider 必须记录启动阶段');
 assert.match(nativeProvider, /startupDiagnosticFields\(/, '原生 Provider 必须把计时塞进诊断事件');
 assert.match(nativeProvider, /'firstAudio'/, '原生 Provider 必须记录首次出声时刻');
+assert.match(nativeProvider, /'playRequest'/, '原生 Provider 必须记录用户请求播放 —— 否则起播成本与启动成本分不开');
 
 const webProvider = await readFile(
   new URL('../src/contexts/PlayerContext.js', import.meta.url),

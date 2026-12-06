@@ -106,6 +106,7 @@ type playbackDiagnosticRequest struct {
 	StartupJsMs           int64 `json:"startup_js_ms"`            // 模块求值时刻(performance.now 口径,通常几百)
 	StartupProviderMs     int64 `json:"startup_provider_ms"`      // Provider 首次提交
 	StartupPlayerReadyMs  int64 `json:"startup_player_ready_ms"`  // 播放器就绪
+	StartupPlayRequestMs  int64 `json:"startup_play_request_ms"`  // ★ 用户请求播放(冷启动恢复后为 PAUSED,通常=手动点播)
 	StartupFirstPlayingMs int64 `json:"startup_first_playing_ms"` // 首次进入播放中(Web 侧 audio 事件)
 	StartupFirstAudioMs   int64 `json:"startup_first_audio_ms"`   // ★ 首次真正出声 —— 用户体感的分界
 }
@@ -138,7 +139,7 @@ func RegisterPlaybackDiagnosticRoutes(api *gin.RouterGroup) {
 		}
 
 		log.Printf(
-			"player-diagnostic user_id=%d event=%s page_id=%s bundle=%s audio_slot=%s active_slot=%s standby_slot=%s media_state=%s discarded=%t activation_supported=%t activation_active=%t activation_ever=%t page_elapsed_ms=%.0f device=%s source=%s song_id=%s next_source=%s next_song_id=%s seq=%s source_kind=%s visibility=%s reason=%s mode=%s queue=%d time=%.1f/%.1f buffered_end=%.1f paused=%t ended=%t ready=%d network=%d seek_req_ms=%d seek_applied_ms=%d seek_dur_ms=%d seek_pos_ms=%d seekable=%s item_type=%s startup_js_ms=%d startup_provider_ms=%d startup_player_ready_ms=%d startup_first_playing_ms=%d startup_first_audio_ms=%d ua=%s",
+			"player-diagnostic user_id=%d event=%s page_id=%s bundle=%s audio_slot=%s active_slot=%s standby_slot=%s media_state=%s discarded=%t activation_supported=%t activation_active=%t activation_ever=%t page_elapsed_ms=%.0f device=%s source=%s song_id=%s next_source=%s next_song_id=%s seq=%s source_kind=%s visibility=%s reason=%s mode=%s queue=%d time=%.1f/%.1f buffered_end=%.1f paused=%t ended=%t ready=%d network=%d seek_req_ms=%d seek_applied_ms=%d seek_dur_ms=%d seek_pos_ms=%d seekable=%s item_type=%s startup_js_ms=%d startup_provider_ms=%d startup_player_ready_ms=%d startup_play_request_ms=%d startup_first_playing_ms=%d startup_first_audio_ms=%d ua=%s",
 			currentUserID(c),
 			req.Event,
 			cleanPlaybackDiagnosticText(req.PageID, 80),
@@ -179,6 +180,7 @@ func RegisterPlaybackDiagnosticRoutes(api *gin.RouterGroup) {
 			req.StartupJsMs,
 			req.StartupProviderMs,
 			req.StartupPlayerReadyMs,
+			req.StartupPlayRequestMs,
 			req.StartupFirstPlayingMs,
 			req.StartupFirstAudioMs,
 			cleanPlaybackDiagnosticText(c.Request.UserAgent(), 180),

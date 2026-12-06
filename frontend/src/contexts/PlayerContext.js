@@ -913,6 +913,10 @@ const WebPlayerProvider = ({ children }) => {
     const a = audioRef.current;
     if (!a || !nowPlayingRef.current) return;
     if (shouldResumePlayback(a.paused, playbackIntentRef.current)) {
+      // 用户明确请求播放的时刻(与原生侧同名同义)。
+      // 冷启动恢复后 App 不会自动发声,这一下通常是用户发现没声音后手动点的;
+      // 记下它才能把"启动成本"与"起播成本"分开。只认第一次。
+      markStartupStage(startupTimelineRef.current, 'playRequest');
       resumeWithFade();
     } else {
       pauseWithFade();
