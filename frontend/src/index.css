@@ -271,15 +271,42 @@
     outline: 2px solid hsl(var(--ring));
     outline-offset: 1px;
   }
-  /* 屏幕上不可见的跳过链接(键盘首个 Tab 可达) */
+  /* 屏幕上不可见的跳过链接(键盘首个 Tab 可达)
+   *
+   * ★ 2026-12-07 修「手机上一直显示一个蓝色『跳到主内容』按钮挡住状态栏」。
+   *
+   * 旧实现靠 `transform: translate(-50%, -120%)` 把它移出屏幕,
+   * 只靠 `:focus` 时改回 `translate(-50%, 0)`。这个写法有两个致命问题:
+   *
+   *   ① **隐藏太脆弱**:全站有一条全局规则
+   *      `a[href]:active { transform: scale(0.97) }`(见文件末尾「全局交互反馈」节)。
+   *      `.skip-link` 本身就是 `<a href>`,一旦命中 `:active`,
+   *      那条 `scale()` 会**整体替换**掉 translate —— 链接瞬间弹回原位,
+   *      也就是屏幕顶部那块可见区域。任何给 `a[href]` 或其祖先加 transform 的规则
+   *      都会造成同样的"藏不住"。
+   *   ② **靠 :focus 才显示会与隐藏互相打架**:真机实测(iPhone/Android 长按、
+   *      触屏聚焦、以及播放器聚焦主内容容器)都会让链接被判定为聚焦,
+   *      于是它停在可见位置不回去。
+   *
+   * 新实现:**隐藏 = 完全不可见且不可点,显示 = 键盘聚焦时**,
+   * 但两者都用**只影响自身绘制、不依赖 transform** 的属性:
+   *   · 用 `clip-path` 把自身裁成零面积(不影响布局,不产生滚动条);
+   *   · 同时 opacity:0 + pointer-events:none(双保险,避免 Safari 旧版 clip 失效);
+   *   · `:focus-visible` 而不是 `:focus` —— 只有**键盘**导航才显示,
+   *      触屏点按不会把它召回来。这正是 skip-link 的原始语义。
+   *
+   * 为什么保留 left:50% 的居中:clip-path 裁掉后居中仍需要它,
+   * 且不再需要 translate(-50%) 参与定位,天然不会被别的 transform 规则破坏。 */
   .skip-link {
     position: fixed;
     /* ★ 2026-11-26: 加 --safe-top —— 否则在 Android 上（WebView ≥ 140 且
        viewport-fit=cover 时内容顶到状态栏下）键盘聚焦后这个链接会被状态栏压住，
        而它恰恰是无障碍用户第一个 Tab 到的元素，被压住等于"跳不过去"。 */
     top: var(--safe-top);
+    /* 居中用 inset 而不是 left:50% + translate:
+       translate 通道要留给"不被全局 transform 规则破坏"这个硬要求。 */
     left: 50%;
-    transform: translate(-50%, -120%);
+    translate: -50% 0;
     z-index: 100;
     border-radius: 0 0 0.5rem 0.5rem;
     background: hsl(var(--primary));
@@ -287,10 +314,20 @@
     padding: 0.5rem 1rem;
     font-size: 0.875rem;
     font-weight: 600;
-    transition: transform var(--motion-fast) var(--ease-standard);
+    white-space: nowrap;
+    /* 隐藏三件套:裁零面积 + 全透明 + 不可点。
+       任何一条生效都足以保证它不挡视线、不接收点击。 */
+    clip-path: inset(50%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-fast) var(--ease-standard);
   }
-  .skip-link:focus {
-    transform: translate(-50%, 0);
+  /* 只在键盘导航时出现。用 :focus-visible 而非 :focus ——
+     触屏/长按/播放器抢焦点都不该把它召回来(旧实现正是在这里失控的)。 */
+  .skip-link:focus-visible {
+    clip-path: none;
+    opacity: 1;
+    pointer-events: auto;
   }
 
   ::selection {

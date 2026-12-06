@@ -383,4 +383,37 @@ for (const { name, decl } of motionDecls) {
   );
 }
 
+// ---- 11. 跳过链接不得依赖 transform 来隐藏(2026-12-07 真机事故) ----
+//
+// 真机事实:手机上顶部一直挂着一个蓝色「跳到主内容」按钮,挡住状态栏。
+// 根因是它靠 `transform: translate(-50%,-120%)` 移出屏幕,而全站有一条
+// 全局规则 `a[href]:active { transform: scale(0.97) }` ——
+// skip-link 本身就是 `<a href>`,命中时 translate 被**整体替换**成 scale,
+// 链接立刻弹回屏幕顶部。任何给 a[href] 或祖先加 transform 的规则都会复现。
+//
+// 所以这里锁死两件事:
+//   ① 隐藏不能只靠 transform(必须同时有 clip-path/opacity 之类不占 transform 通道的手段);
+//   ② 显示条件必须是 :focus-visible(键盘),不能是 :focus(触屏/抢焦点都会误触发)。
+{
+  const skipRule = css.match(/\.skip-link\s*\{[^}]*\}/s)?.[0] || '';
+  assert.ok(skipRule, '.skip-link 规则必须存在(键盘用户要能跳过导航)');
+  assert.ok(
+    /clip-path\s*:|opacity\s*:\s*0|visibility\s*:\s*hidden/.test(skipRule),
+    '.skip-link 的隐藏不能只靠 transform —— 全局 a[href]:active 的 scale() 会把它整体替换掉,'
+    + '链接会弹回屏幕顶部一直挡着(2026-12-07 真机复现过)',
+  );
+  assert.ok(
+    !/transform\s*:\s*translate\([^)]*-\s*\d+%\s*\)/.test(skipRule),
+    '.skip-link 不得再用 translate 百分比做隐藏位移',
+  );
+  assert.ok(
+    /\.skip-link:focus-visible/.test(css),
+    '显示条件必须是 :focus-visible —— 用 :focus 时触屏聚焦会把链接召回来',
+  );
+  assert.ok(
+    !/\.skip-link:focus\s*\{/.test(css),
+    '不得回退到 .skip-link:focus(:focus-visible 已覆盖且不会误触发)',
+  );
+}
+
 console.log('fluentMotion tests passed');
