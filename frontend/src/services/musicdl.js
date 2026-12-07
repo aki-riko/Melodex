@@ -130,10 +130,13 @@ export const getRecommend = async (sources = []) => {
 };
 
 // 我在各平台创建/收藏的个人歌单(需先在设置里登录对应平台 cookie)。
+// 传 options.uid 时改为查看**指定用户**的公开歌单(数字用户 ID);
 // 不缓存(依登录态);未登录的源返回 tab.error。
-export const getUserPlaylists = async (sources = []) => {
+export const getUserPlaylists = async (sources = [], options = {}) => {
   const params = new URLSearchParams();
   sources.forEach((s) => params.append('sources', s));
+  const uid = String(options.uid || '').trim();
+  if (uid) params.append('uid', uid);
   const qs = params.toString();
   const { data } = await client.get(`/api/v1/user_playlists${qs ? `?${qs}` : ''}`);
   return data; // { tabs: [{source, source_name, playlists:[{id,name,cover,track_count,creator,link}], error}] }

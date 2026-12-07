@@ -57,18 +57,27 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
   const [importingId, setImportingId] = useState(null); // 正在导入的平台歌单 key
   const [doneIds, setDoneIds] = useState({}); // 已导入的平台歌单 key → true
   const [mergePrompt, setMergePrompt] = useState(null); // { playlist, source, target, taskKey }
+  const [uidInput, setUidInput] = useState(''); // 「查看他人歌单」输入框:用户 ID 或主页链接
+  const [viewing, setViewing] = useState(null); // { source, uid } | null,非空表示正在看别人的歌单
   const downloadTasks = useScopedBulkState(DL_IDLE, 'playlist-import-dl');
 
-  const load = useCallback(async () => {
+  // uid 非空 = 查看指定用户公开歌单(后端按 source 限制为网易/QQ);
+  // 为空 = 查看当前登录账号自己的歌单。
+  const load = useCallback(async ({ uid = '', sources = [] } = {}) => {
     setLoading(true);
     try {
-      const data = await getUserPlaylists();
+      const data = await getUserPlaylists(sources, { uid });
       const list = Array.isArray(data?.tabs) ? data.tabs : [];
       setTabs(list);
       setActive((prev) => (list.some((t) => t.source === prev) ? prev : (list[0]?.source || '')));
+      // 后端回显规范化后的数字 uid(输入可能是主页链接)。
+      setViewing(uid ? { source: sources[0] || list[0]?.source || '', uid: String(data?.uid || uid) } : null);
+      return list;
     } catch (err) {
       feedback.error('加载平台歌单失败:' + (err?.response?.data?.error || err.message || '未知错误'));
       setTabs([]);
+      setViewing(null);
+      return [];
     } finally {
       setLoading(false);
     }
@@ -78,6 +87,7 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
     if (open) {
       setDoneIds({});
       setMergePrompt(null);
+      setUidInput('');
       load();
     }
   }, [open, load]);
@@ -87,6 +97,25 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
   const close = () => { onClose?.(); };
 
   const activeTab = tabs.find((t) => t.source === active);
+
+  const reload = () => load(viewing ? { uid: viewing.uid, sources: [viewing.source] } : {});
+
+  // 查看他人歌单:只查当前选中的源(网易 uid 与 QQ uin 不是同一套编号)。
+  const viewUser = async () => {
+    const uid = uidInput.trim();
+    if (offline || loading || !uid || !active) return;
+    setDoneIds({});
+    setMergePrompt(null);
+    await load({ uid, sources: [active] });
+  };
+
+  const backToMine = () => {
+    if (loading) return;
+    setUidInput('');
+    setDoneIds({});
+    setMergePrompt(null);
+    load();
+  };
 
   // 导入成功后,后台把整单曲目逐首下载到服务器(实时从平台拉曲 → 逐首 saveToServer)。
   // 串行下载当前歌单,失败不打断(用户仍可在歌单页手动重试);进度文案挂在歌单卡片上。
@@ -164,11 +193,12 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
       <div className="-mt-2 mb-3 flex items-start justify-between gap-2">
         <p className="type-micro text-muted-foreground">
           导入你在已登录平台创建/收藏的歌单,导入后自动把曲目下载到服务器,也可在线播放。
+          也可以填他人的用户 ID 查看并导入 TA 公开的歌单。
         </p>
         <div className="flex flex-shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={load}
+            onClick={reload}
             disabled={loading}
             className="flex flex-shrink-0 h-9 w-9 items-center justify-center rounded-control text-muted-foreground transition-colors duration-base hover:bg-secondary hover:text-foreground disabled:opacity-50"
             aria-label="刷新歌单列表"
@@ -191,6 +221,45 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
                 {t.playlists?.length > 0 && <span className="ml-1 opacity-70">{t.playlists.length}</span>}
               </button>
             ))}
+          </div>
+        )}
+
+        {/* 查看他人歌单:只在当前选中的平台上按数字用户 ID 查询(两平台编号不通用) */}
+        {activeTab && (
+          <form
+            onSubmit={(event) => { event.preventDefault(); void viewUser(); }}
+            className="mb-3 flex items-center gap-2"
+          >
+            <input
+              value={uidInput}
+              onChange={(e) => setUidInput(e.target.value)}
+              placeholder={`查看他人的${activeTab.source_name || activeTab.source}歌单:填用户 ID 或主页链接`}
+              aria-label="查看他人歌单的用户 ID 或主页链接"
+              className="h-9 min-w-0 flex-grow rounded-control border border-border surface-control px-3 text-sm outline-none focus:border-primary"
+            />
+            <button
+              type="submit"
+              disabled={offline || loading || !uidInput.trim()}
+              className="h-9 flex-shrink-0 rounded-control border border-primary bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-50"
+            >
+              查看
+            </button>
+          </form>
+        )}
+
+        {viewing && (
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-2">
+            <p className="min-w-0 truncate text-xs text-foreground">
+              正在查看用户 {viewing.uid} 的{activeTab?.source_name || viewing.source}公开歌单
+            </p>
+            <button
+              type="button"
+              onClick={backToMine}
+              disabled={loading}
+              className="flex-shrink-0 rounded-control px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
+            >
+              返回我的歌单
+            </button>
           </div>
         )}
 
@@ -242,16 +311,28 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
           )}
 
           {!loading && activeTab && activeTab.error && (
-            <div className="py-8 flex flex-col items-center gap-3 text-center">
-              <p className="text-sm text-muted-foreground">该平台暂无个人歌单,或未登录。</p>
-              <button onClick={goLogin} className="flex items-center gap-1.5 px-4 py-2 rounded-md bg-primary text-primary-foreground text-sm font-medium">
-                <LogIn size={16} />去设置登录
-              </button>
-            </div>
+            viewing ? (
+              <div className="py-8 flex flex-col items-center gap-3 text-center">
+                <p className="text-sm text-muted-foreground">{activeTab.error}</p>
+                <p className="text-xs text-muted-foreground">请确认用户 ID 正确,且对方公开了歌单。</p>
+                <button onClick={backToMine} className="rounded-control border border-border bg-secondary px-4 py-2 text-sm font-medium text-foreground hover:bg-secondary/80">
+                  返回我的歌单
+                </button>
+              </div>
+            ) : (
+              <div className="py-8 flex flex-col items-center gap-3 text-center">
+                <p className="text-sm text-muted-foreground">该平台暂无个人歌单,或未登录。</p>
+                <button onClick={goLogin} className="flex items-center gap-1.5 px-4 py-2 rounded-md bg-primary text-primary-foreground text-sm font-medium">
+                  <LogIn size={16} />去设置登录
+                </button>
+              </div>
+            )
           )}
 
           {!loading && activeTab && !activeTab.error && activeTab.playlists?.length === 0 && (
-            <p className="text-sm text-muted-foreground py-6 text-center">该平台下没有歌单。</p>
+            <p className="text-sm text-muted-foreground py-6 text-center">
+              {viewing ? '该用户没有公开歌单。' : '该平台下没有歌单。'}
+            </p>
           )}
 
           {!loading && activeTab && !activeTab.error && activeTab.playlists?.map((pl) => {
