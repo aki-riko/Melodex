@@ -1300,6 +1300,15 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
   批量补(200 一批)。只读 `tracks` 会让歌单少 3/4。
 - 真实数据验证(2026-12, 直连网易线上): 专辑 2866725 → 14/14 首, 歌单 2218171336
   → 40/40 首(补齐只用 1 次批量请求)。
+- **★ 网易 web API 必须带设备 cookie(2026-12 NAS 生产出口坐实)**: 同一 URL
+  不带 `Cookie: os=pc; appver=; osver=; deviceId=pyncm!` 时, `/api/album/<id>`
+  连续 **6/6** 全回 `code=-462`(「绑定手机后，可进行下一步操作哦~」风控页),
+  用户看到的就是「专辑是空的」; 带上设备 cookie 后 **6/6** 正常。所以
+  `platforms/netease.py` 的所有 web API 请求(`album/playlist/search/recommend/
+  category/user_playlists`)与 `netease_source.song_details` 都必须用
+  `netease_source.cookies_for()` 合并的 Cookie 头(设备 + 账号, **唯一实现**,
+  不在适配器里另抄)。详情接口另有 3 次有限重试(0.4/0.9s), 最终失败把上游
+  code 带进错误信息, 不再只报一句 empty。
 
 ### `/v1/resolve`:按 ID 直接取址, 不再为每首歌搜一次(2026-12)
 - **事故**: 歌单/专辑批量下载 14 首, 每首取址都要「歌名 歌手 → 搜索」; 几秒内十几条

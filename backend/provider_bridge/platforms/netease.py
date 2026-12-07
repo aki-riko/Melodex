@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from urllib.parse import quote, urlencode
 
 from provider_bridge.collection_common import (
@@ -30,12 +31,61 @@ LOGGER = logging.getLogger(__name__)
 # 上限都宽裕(实测请求 40 个 id 一次完成)。
 PLAYLIST_TRACK_DETAIL_CHUNK = 200
 
+# 详情接口偶发风控响应(code=-462「绑定手机后…」)时的有限重试。
+# 生产实测(NAS 出口, 2026-12): 不带设备 cookie 时 /api/album 连续 6/6 全被 -462
+# 拦截; 带上设备 cookie 后 6/6 正常。重试是第二道保险, 不指望它扛全部风控。
+DETAIL_RETRIES = 3
+DETAIL_RETRY_BACKOFF_SECONDS = (0.4, 0.9)
+
 
 class NeteaseCollections:
     source = "netease"
 
     def __init__(self, cookie: str = "", session=None):
+        self.cookie = string(cookie)
         self.http = PlatformHTTP(cookie, session)
+
+    def _headers(self) -> dict[str, str]:
+        """web API 请求头: 必须带设备 cookie。
+
+        ★ 2026-12 真机坐实: 同一出口 IP 下, `/api/album/<id>` 不带设备 cookie
+        连续 6 次全回 `code=-462`(「绑定手机后，可进行下一步操作哦~」), 带上
+        `os=pc; appver=; osver=; deviceId=pyncm!` 后 6/6 正常。歌单详情/**1 次**
+        偶发被拦同样会表现为「歌单是空的」。设备 cookie 与 eapi 用的是同一份,
+        口径见 `netease_source._cookies_for`, 不在这里另抄一份。
+        """
+        from provider_bridge import netease_source  # 懒导入: 避免适配器与原生源互相导入
+
+        return {"Cookie": netease_source.cookies_for(self.cookie)}
+
+    def _detail_payload(self, url: str, key: str):
+        """取详情 payload; 响应里没有目标键时有限重试并带出上游 code。
+
+        只对"没有目标 payload"重试: 有 payload 就是成功; 网络异常仍按原样抛出
+        (与改动前一致, 不把一次故障放大成三次请求)。
+        """
+        last_code, last_message = "", ""
+        for attempt in range(DETAIL_RETRIES):
+            payload = self.http.get(url, headers=self._headers())
+            if isinstance(payload, dict) and object_value(payload.get(key)):
+                return payload
+            if isinstance(payload, dict):
+                last_code = string(payload.get("code"))
+                last_message = string(payload.get("message")) or string(at(payload, "data", "blockText"))
+            if attempt + 1 < DETAIL_RETRIES:
+                LOGGER.warning(
+                    "[netease] %s 详情响应为空(code=%s %s), 第 %d 次重试",
+                    key, last_code or "?", last_message, attempt + 1,
+                )
+                if DETAIL_RETRY_BACKOFF_SECONDS:
+                    delay = DETAIL_RETRY_BACKOFF_SECONDS[
+                        min(attempt, len(DETAIL_RETRY_BACKOFF_SECONDS) - 1)
+                    ]
+                    if delay > 0:
+                        time.sleep(delay)
+        raise ValueError(
+            f"netease {key} response is empty(code={last_code or '?'} {last_message})".strip()
+        )
 
     def search_playlist(self, keyword: str, **_):
         return self._playlists(at(self._search(keyword, 1000), "result", "playlists"))
@@ -47,14 +97,16 @@ class NeteaseCollections:
         return self.http.post_form(
             BASE_URL + "/api/search/get/web",
             {"s": string(keyword), "type": search_type, "limit": 30, "offset": 0},
+            headers=self._headers(),
         )
 
     def playlist(self, identifier: str, **_):
         identifier = string(identifier)
         if not identifier:
             raise ValueError("netease playlist id is empty")
-        payload = self.http.get(
-            BASE_URL + "/api/v6/playlist/detail?" + urlencode({"id": identifier, "n": 1000, "s": 8})
+        payload = self._detail_payload(
+            BASE_URL + "/api/v6/playlist/detail?" + urlencode({"id": identifier, "n": 1000, "s": 8}),
+            "playlist",
         )
         raw = object_value(payload.get("playlist"))
         if not raw:
@@ -105,7 +157,7 @@ class NeteaseCollections:
         identifier = string(identifier)
         if not identifier:
             raise ValueError("netease album id is empty")
-        payload = self.http.get(BASE_URL + "/api/album/" + quote(identifier, safe=""))
+        payload = self._detail_payload(BASE_URL + "/api/album/" + quote(identifier, safe=""), "album")
         raw = object_value(payload.get("album"))
         if not raw:
             raise ValueError("netease album response is empty")
@@ -129,7 +181,9 @@ class NeteaseCollections:
         return self.album(identifier)
 
     def recommend(self, **_):
-        payload = self.http.get(BASE_URL + "/api/personalized/playlist?limit=30")
+        payload = self.http.get(
+            BASE_URL + "/api/personalized/playlist?limit=30", headers=self._headers()
+        )
         return self._playlists(payload.get("result"))
 
     def categories(self, **_):
@@ -146,16 +200,20 @@ class NeteaseCollections:
             "cat": string(category_id), "order": "hot", "total": "true",
             "limit": limit, "offset": (page - 1) * limit,
         })
-        return self._playlists(self.http.get(BASE_URL + "/api/playlist/list?" + query).get("playlists"))
+        return self._playlists(self.http.get(
+            BASE_URL + "/api/playlist/list?" + query, headers=self._headers()
+        ).get("playlists"))
 
     def user_playlists(self, page: int = 1, limit: int = 50, **_):
-        account = self.http.get(BASE_URL + "/api/nuser/account/get")
+        account = self.http.get(BASE_URL + "/api/nuser/account/get", headers=self._headers())
         user_id = string(at(account, "profile", "userId")) or string(at(account, "account", "id"))
         if not user_id:
             raise ValueError("netease login cookie is required")
         page, limit = page_limit(page, limit, 50)
         query = urlencode({"uid": user_id, "limit": limit, "offset": (page - 1) * limit})
-        return self._playlists(self.http.get(BASE_URL + "/api/user/playlist?" + query).get("playlist"))
+        return self._playlists(self.http.get(
+            BASE_URL + "/api/user/playlist?" + query, headers=self._headers()
+        ).get("playlist"))
 
     def _songs(self, value):
         result = []

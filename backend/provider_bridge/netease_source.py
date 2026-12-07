@@ -277,6 +277,16 @@ def _cookies_for(cookie: str) -> str:
     return "; ".join(f"{name}={value}" for name, value in cookies.items())
 
 
+def cookies_for(cookie: str = "") -> str:
+    """公开别名: 设备 cookie + 账号 cookie 合并成一条 Cookie 头。
+
+    歌单/专辑详情(platforms/netease.py)与歌曲详情同样需要设备 cookie —— 生产实测
+    同一出口 IP 下, `/api/album` 不带它会连续回 code=-462(风控验证页), 表现为
+    「专辑是空的」。合并规则只保留这一份实现, 不在适配器里另抄。
+    """
+    return _cookies_for(cookie)
+
+
 def _is_original_cover_type(value: Any) -> bool:
     """originCoverType 是否明确表示"原唱"。
 
@@ -376,7 +386,10 @@ def song_details(client: PlatformHTTP, song_ids: list[str]) -> dict[str, dict[st
         return {}
     url = SONG_DETAIL_URL + "?ids=" + json.dumps(numeric_ids)
     try:
-        payload = client.get(url, headers=NETEASE_HEADERS)
+        payload = client.get(
+            url,
+            headers={**NETEASE_HEADERS, "Cookie": _cookies_for(getattr(client, "cookie", ""))},
+        )
     except Exception as error:
         LOGGER.warning("[netease] 歌词搜索取详情失败: %s", error)
         return {}
@@ -651,6 +664,7 @@ __all__ = [
     "RATE_LIMIT_COOLDOWN_ENV",
     "REQUEST_LEVEL_ENV",
     "build_payload",
+    "cookies_for",
     "fetch_lyric",
     "lyric_matches",
     "native_search_enabled",

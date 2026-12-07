@@ -63,7 +63,9 @@ class CollectionSidecarTests(unittest.TestCase):
         result = NeteaseCollections("MUSIC_U=test", session).search_playlist("晴天")
         self.assertEqual(result[0]["id"], "7")
         self.assertEqual(result[0]["track_count"], 2)
-        self.assertEqual(session.calls[0][2]["headers"]["Cookie"], "MUSIC_U=test")
+        cookie_header = session.calls[0][2]["headers"]["Cookie"]
+        self.assertIn("MUSIC_U=test", cookie_header)
+        self.assertIn("deviceId=pyncm!", cookie_header, "web API 必须带设备 cookie(风控要求)")
 
     def test_collection_dispatches_detail(self):
         session = FakeSession([
@@ -324,3 +326,79 @@ class NeteaseCollectionDetailTests(unittest.TestCase):
         result = collection({"source": "netease", "action": "playlist", "id": "8"}, session=session)
         self.assertEqual([song["id"] for song in result["songs"]], ["11"])
         self.assertEqual([call for call in session.calls if "song/detail" in call[1]], [])
+
+
+class SequencedSession(FakeSession):
+    """按顺序返回响应, 用于验证"被风控 -> 重试成功"的路径。"""
+
+    def __init__(self, payloads):
+        super().__init__([])
+        self.payloads = list(payloads)
+
+    def request(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        payload = self.payloads.pop(0) if len(self.payloads) > 1 else self.payloads[0]
+        return FakeResponse(payload)
+
+
+class NeteaseRiskControlTests(unittest.TestCase):
+    """网易 web API 的设备 cookie 与 -462 重试。
+
+    2026-12 真机坐实(NAS 生产出口): 同一 URL 不带设备 cookie 连续 6 次全回
+    code=-462「绑定手机后，可进行下一步操作哦~」; 带上
+    `os=pc; appver=; osver=; deviceId=pyncm!` 后 6/6 正常。用户看到的现象就是
+    「网易云专辑/歌单是空的」。
+    """
+
+    BLOCKED = {"code": -462, "message": "绑定手机后，可进行下一步操作哦~"}
+
+    def _album_payload(self):
+        return {
+            "code": 200,
+            "album": {
+                "id": 2866725, "name": "When I Drifted", "size": 1,
+                "songs": [{
+                    "id": 28748583, "name": "As I Awoke", "duration": 97485,
+                    "artists": [{"name": "Aural Method"}],
+                    "album": {"id": 2866725, "name": "When I Drifted"},
+                }],
+            },
+        }
+
+    def test_album_request_carries_device_cookie(self):
+        session = FakeSession([("https://music.163.com/api/album/2866725", self._album_payload())])
+        result = collection({"source": "netease", "action": "album", "id": "2866725"}, session=session)
+        self.assertEqual(len(result["songs"]), 1)
+        cookie_header = session.calls[0][2]["headers"]["Cookie"]
+        self.assertIn("deviceId=pyncm!", cookie_header)
+        self.assertIn("os=pc", cookie_header)
+
+    def test_album_retries_after_risk_control_block(self):
+        session = SequencedSession([self.BLOCKED, self._album_payload()])
+        with mock.patch("provider_bridge.platforms.netease.time.sleep", return_value=None):
+            result = collection({"source": "netease", "action": "album", "id": "2866725"}, session=session)
+        self.assertEqual(len(result["songs"]), 1)
+        self.assertEqual(
+            len([call for call in session.calls if "api/album" in call[1]]), 2,
+            "风控响应必须触发一次重试, 而不是直接把空专辑返回给用户",
+        )
+
+    def test_album_reports_upstream_code_when_all_attempts_blocked(self):
+        session = SequencedSession([self.BLOCKED])
+        with mock.patch("provider_bridge.platforms.netease.time.sleep", return_value=None):
+            with self.assertRaisesRegex(ValueError, "-462"):
+                collection({"source": "netease", "action": "album", "id": "2866725"}, session=session)
+
+    def test_playlist_retries_after_risk_control_block(self):
+        ok = {
+            "code": 200,
+            "playlist": {
+                "id": 7, "name": "歌单", "trackCount": 1,
+                "tracks": [{"id": 11, "name": "第一首", "dt": 1000}],
+                "trackIds": [{"id": 11}],
+            },
+        }
+        session = SequencedSession([self.BLOCKED, ok])
+        with mock.patch("provider_bridge.platforms.netease.time.sleep", return_value=None):
+            result = collection({"source": "netease", "action": "playlist", "id": "7"}, session=session)
+        self.assertEqual([song["id"] for song in result["songs"]], ["11"])
