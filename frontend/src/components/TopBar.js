@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from 'react-query';
 import { Clock, Globe2, Search } from 'lucide-react';
 import { requestDownloadSearch } from '../services/downloadBus';
@@ -27,7 +27,10 @@ import {
 //  · 下拉建议此前只有 role="listbox"/"option" 却没有键盘导航与 aria-activedescendant,
 //    读屏与键盘用户实际用不了。现在补 ↑↓/Enter/Esc 与 aria-selected。
 //  · 关层靠 onBlur + 120ms 延时(脆弱),改为锚点判定 + 全局 pointerdown。
-export default function TopBar({ currentSection: _currentSection, onNavigate }) {
+// memo(2026-12 切页性能):顶栏自己维护输入状态,订阅页面过滤器上下文,
+// 本来就该独立更新。加 memo 是为了挡住 AppShell 因播放器状态重渲染时
+// 顺带把顶栏(含联想下拉、历史查询)也 diff 一遍。onNavigate 已由父级稳定。
+export default memo(function TopBar({ currentSection: _currentSection, onNavigate }) {
   const [kw, setKw] = useState('');
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -313,4 +316,4 @@ export default function TopBar({ currentSection: _currentSection, onNavigate }) 
       </div>
     </div>
   );
-}
+});

@@ -108,6 +108,45 @@ Android 上优先用它并订阅 `onConfigurationChanged`;Web 端仍用 matchMed
 
 **切页动画必须配 `key={section/subPath}`**:否则 React 复用节点,animation 只在首次生效。
 
+### 切页流畅度(2026-12,用户报「切页面的时候卡」)
+
+用户只说了「有点卡 / 切页面的时候卡」,没有 Performance 面板数据。所以只做**能从
+代码直接证明**的三处,不猜、不引入重改:
+
+1. **列表入场动画原先对每一个子元素生效。** `.space-y-0.5 > *` 与通用
+   `[class*="space-y-"] > *` 两条规则都是"全量"的:一个 400 首的本地库,切进去瞬间
+   浏览器要同时启动 400 个 `transform+opacity` 动画,每个带动画的元素都会被提升为
+   合成层 —— 这是切页那一下最直接的开销。
+   修法:新增 `:nth-child(n + 33) { animation: none; }`(两条规则各一条)。
+   **封在 32(而不是延迟封顶的 10)**:视口内一屏约 9~13 行;搜索结果由
+   `useLiveCheck` **渐进追加**,新行可能落在第 13~30 位 —— 只做前 10 项会把这些
+   "正被看着、刚出现"的行丢掉划入动画。屏幕外的行本来不参与绘制,所以视觉等价。
+   两条封顶必须写在 delay 规则**之后**(歌曲列表那条同特异性 0,2,0,靠顺序决定胜负)。
+
+2. **首次切页要现下载 chunk。** 9 个页面都是 `React.lazy`。第一次点「设置」时
+   先闪「正在载入」的不是数据,是页面代码本身。
+   修法:App.js 里 `ROUTE_LOADERS` 表(lazy 与预取**共用同一批 loader**,`import()`
+   有模块缓存,不会二次请求),`requestIdleCallback` 里把 9 个 chunk 全部预热。
+   `saveData` / 2G 网络跳过(这是"更快"不是"必需")。**实测产物 17 个 js、9 个页面
+   chunk 仍各自独立**,代码分割没有被打破。
+
+3. **AppShell 重渲染会带上整棵内容树。** AppShell 订阅了 `nowPlaying` / `notice`,
+   播放器状态一变就把 `<main>` 里整页(搜索 50 首、歌单几百首)diff 一遍。
+   修法:内容区抽成 `memo(PageContent)`,`navigate` 改 `useCallback([])`,
+   `Sidebar` / `MobileTabBar` / `TopBar` 加 `memo`。props 全是原始值或稳定引用,
+   只有真正切页/搜索跳转时才重渲染。
+   **坑**:`navigate` 的 `const` 必须写在引用它的 `useEffect` **之前** —— 依赖数组在
+   渲染时就求值,写在后面会 TDZ(`tdzOrder` 门禁会抓,但别等它抓)。
+
+**连带修的静态门禁锚点**:`morePage.test.mjs` 原先用 `indexOf('export function MobileTabBar')`
+找组件,组件改成 `export const MobileTabBar = memo(...)` 后锚点直接失效(报"找不到
+MobileTabBar")。已改为 `/export (?:function|const) MobileTabBar/`。
+教训:**给导出组件套 memo 前,先 grep 一遍门禁里的 `export function` 锚点。**
+
+**未验证**:没有真机 Performance 面板/安卓跑帧数据,以上是代码级可证的优化。
+进一步的大招(给行加 `content-visibility: auto` 跳过屏幕外渲染)收益更大但会改变
+滚动条估算与 `scrollIntoView` 行为,没有真机数据前**不做**。
+
 ## 多用户隔离 + 两级 RBAC(2026-06 新增)
 
 Melodex 从单管理员模型改造为**多用户 + 两级角色(admin/user)**。生产 music.9li.life 前面已有 Authentik SSO 守门,但后端拿不到 SSO 身份,故**自建多账号**(不依赖 SSO,可脱离 SSO 部署)。

@@ -128,7 +128,7 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
     try {
       const users = await searchPlatformUsers(active, raw);
       if (users.length === 0) {
-        feedback.info('没有找到这个昵称的用户,请换个昵称,或填数字用户 ID / 主页链接');
+        feedback.info('没有找到这个昵称的用户，请换个昵称，或填数字用户 ID / 主页链接');
         return;
       }
       setUserCandidates(users);

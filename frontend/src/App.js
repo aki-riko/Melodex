@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { memo, useCallback, useEffect, useState, lazy, Suspense } from 'react';
 import { QueryClient, QueryClientProvider } from 'react-query';
 import { WifiOff } from 'lucide-react';
 import { Sidebar, MobileTabBar } from './components/Sidebar';
@@ -37,15 +37,30 @@ import LoadingState from './components/LoadingState';
 //
 // ★ 另一点：Suspense 边界只包**内容区**，不包 Sidebar/TopBar/PlayerBar ——
 //   否则切页时整个外壳闪一下，体验比不拆更差。
-const Download = lazy(() => import('./components/Download'));
-const Settings = lazy(() => import('./components/Settings'));
-const MyPlaylist = lazy(() => import('./components/MyPlaylist'));
-const RecentlyPlayed = lazy(() => import('./components/RecentlyPlayed'));
-const LocalMusic = lazy(() => import('./components/LocalMusic'));
-const OfflineMusic = lazy(() => import('./components/OfflineMusic'));
-const UserManagement = lazy(() => import('./components/UserManagement'));
-const HelpPage = lazy(() => import('./components/HelpPage'));
-const MorePage = lazy(() => import('./components/MorePage'));
+// 路由 → 动态 import 的唯一清单。lazy() 与预取共用同一批 loader:
+// import() 的模块由浏览器/打包器缓存,预取过之后再 lazy 加载是同步命中,
+// 不会产生第二次请求。
+const ROUTE_LOADERS = {
+  Download: () => import('./components/Download'),
+  Settings: () => import('./components/Settings'),
+  MyPlaylist: () => import('./components/MyPlaylist'),
+  Recent: () => import('./components/RecentlyPlayed'),
+  Local: () => import('./components/LocalMusic'),
+  Offline: () => import('./components/OfflineMusic'),
+  Users: () => import('./components/UserManagement'),
+  FAQ: () => import('./components/HelpPage'),
+  More: () => import('./components/MorePage'),
+};
+
+const Download = lazy(ROUTE_LOADERS.Download);
+const Settings = lazy(ROUTE_LOADERS.Settings);
+const MyPlaylist = lazy(ROUTE_LOADERS.MyPlaylist);
+const RecentlyPlayed = lazy(ROUTE_LOADERS.Recent);
+const LocalMusic = lazy(ROUTE_LOADERS.Local);
+const OfflineMusic = lazy(ROUTE_LOADERS.Offline);
+const UserManagement = lazy(ROUTE_LOADERS.Users);
+const HelpPage = lazy(ROUTE_LOADERS.FAQ);
+const MorePage = lazy(ROUTE_LOADERS.More);
 import CredentialNotice from './components/CredentialNotice';
 import ErrorBoundary from './ui/ErrorBoundary';
 import { useBackNavigation, setRouteBackResolver } from './contexts/backNavigation.js';
@@ -109,15 +124,12 @@ function AppShell() {
     };
   }, []);
 
-  // 发现页/全局搜索「去下载」→ 切到下载页并预填搜索词
-  useEffect(() => {
-    return onDownloadSearch((keyword) => {
-      setDownloadRequest({ keyword, ts: Date.now() });
-      navigate('Download');
-    });
-  }, []);
-
-  const navigate = (section, subPath) => {
+  // 稳定引用:memo 化的 PageContent / Sidebar / TopBar 全靠它命中。
+  // 若每次渲染现造一个新函数,切页时外壳与内容区会整棵重渲染 ——
+  // 大列表上一次就够卡一下,而播放器状态变化会让它反复发生。
+  //
+  // 不依赖任何 state:只写 setRoute / history / scroll,全部是稳定 API。
+  const navigate = useCallback((section, subPath) => {
     setRoute({ section, subPath: subPath != null ? String(subPath) : null });
     // 目标 hash:有 subPath 则 #section/sub(如 #myplaylist/123),否则 #section
     const targetHash = subPath != null ? `${section.toLowerCase()}/${subPath}` : section.toLowerCase();
@@ -127,9 +139,47 @@ function AppShell() {
       pushRouteEntry(targetHash);
     }
     const scroller = document.getElementById('app-main');
-    // 切页直接跳回顶部:新页面本身有淡入,再叠一段平滑滚动会让长页面"边滚边出现",显得发飘。
+    // 切页直接跳回顶部:新页面本身有淡入,再叠一段平滑滚动会让长页面"滚边出现",显得发飘。
     if (scroller) scroller.scrollTo({ top: 0, behavior: 'auto' });
-  };
+  }, []);
+
+  // ★ 预取其余页面的 chunk(2026-12,用户报「切页面的时候卡」)。
+  //
+  // 症状:第一次点「设置/找歌/已下载」时,内容区先闪一下「正在载入」——
+  // 那不是数据慢(react-query 有缓存),而是页面代码本身还在下载。
+  // 浏览器空闲时把 9 个 chunk 全部预热后,首次切页就是同步命中,
+  // Suspense 的 fallback 基本不再出现。
+  //
+  // 三条约束:
+  //   · requestIdleCallback 让路给首屏(首屏渲染完、浏览器有空才跑);
+  //   · 省流量/2G 下跳过 —— 这是"更快"不是"必需",不该替用户花流量;
+  //   · 失败静默 —— 预取失败无所谓,切页时 lazy() 会自己再取一次。
+  useEffect(() => {
+    const conn = navigator.connection;
+    if (conn?.saveData) return undefined;
+    if (conn?.effectiveType && /(^|-)2g$/i.test(conn.effectiveType)) return undefined;
+
+    const prefetch = () => {
+      Object.values(ROUTE_LOADERS).forEach((load) => {
+        // 预取失败无所谓:切页时 lazy() 会自己再取一次
+        load().catch(() => {});
+      });
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const handle = window.requestIdleCallback(prefetch, { timeout: 3000 });
+      return () => window.cancelIdleCallback?.(handle);
+    }
+    const timer = setTimeout(prefetch, 1500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // 发现页/全局搜索「去下载」→ 切到下载页并预填搜索词
+  useEffect(() => {
+    return onDownloadSearch((keyword) => {
+      setDownloadRequest({ keyword, ts: Date.now() });
+      navigate('Download');
+    });
+  }, [navigate]);
 
   // 离线模式只开放本机缓存页,避免首页/搜索/歌单页自动请求后端。
   // 非管理员访问用户管理页 → 回首页(防直接改 hash 进入)。
@@ -194,38 +244,13 @@ function AppShell() {
               nowPlaying ? 'app-main--playing' : ''
             } ${notice ? 'app-main--notice' : ''}`}
           >
-            {/* key 用 section+subPath:切页时容器重挂载,动画才会重新播放。
-                若只加 className,React 复用同一节点,animation 只在首次生效。
-                动画定义在 index.css 的 .fluent-page-enter(容器淡入 + 内部块错峰 3px 上浮,
-                var(--motion-base)=180ms),并已被 prefers-reduced-motion 覆盖。
-                设计换过三次,来龙去脉见 index.css「Fluent 动效系统」与 fluentMotion.test.mjs 第 6 节。 */}
-            <Suspense
-              fallback={(
-                <div className="container mx-auto px-4 md:px-6 py-6 max-w-6xl">
-                  <LoadingState
-                    title="正在载入"
-                    detail="首次进入这个页面需要加载对应代码"
-                    rows={3}
-                  />
-                </div>
-              )}
-            >
-              <div
-                key={`${section}/${activeSubPath || ''}`}
-                className="container mx-auto px-4 md:px-6 py-6 max-w-6xl fluent-page-enter"
-              >
-                {section === 'Home' && <HomeRecommendations />}
-                {section === 'Download' && <Download downloadRequest={downloadRequest} />}
-                {section === 'Settings' && <Settings />}
-                {section === 'MyPlaylist' && <MyPlaylist />}
-                {section === 'Recent' && <RecentlyPlayed />}
-                {section === 'Local' && <LocalMusic />}
-                {section === 'Offline' && <OfflineMusic />}
-                {section === 'Users' && isAdmin && <UserManagement />}
-                {section === 'FAQ' && <HelpPage />}
-                {section === 'More' && <MorePage onNavigate={navigate} />}
-              </div>
-            </Suspense>
+            <PageContent
+              section={section}
+              activeSubPath={activeSubPath}
+              downloadRequest={downloadRequest}
+              isAdmin={isAdmin}
+              navigate={navigate}
+            />
           </main>
         </div>
       </div>
@@ -236,6 +261,54 @@ function AppShell() {
     </PageSearchFilterProvider>
   );
 }
+
+// 内容区独立成 memo 组件。
+//
+// 为什么(2026-12 切页性能):AppShell 订阅了 nowPlaying / notice ——
+// 切歌、播放器提示、离线横幅都会让 AppShell 重渲染,而它的 children 里
+// 是整页内容(搜索 50 首、歌单几百首)。不隔离的话,每次播放器状态变化
+// 都要把整棵内容树 diff 一遍;和切页时的全量挂载叠在一起,就是用户感知到的"卡"。
+//
+// props 全是原始值或稳定引用(navigate 已 useCallback):
+// 只有真正切页 / 触发搜索跳转时才会重渲染。
+const PageContent = memo(function PageContent({
+  section, activeSubPath, downloadRequest, isAdmin, navigate,
+}) {
+  return (
+    <Suspense
+      fallback={(
+        <div className="container mx-auto px-4 md:px-6 py-6 max-w-6xl">
+          <LoadingState
+            title="正在载入"
+            detail="首次进入这个页面需要加载对应代码"
+            rows={3}
+          />
+        </div>
+      )}
+    >
+      {/* key 用 section+subPath:切页时容器重挂载,动画才会重新播放。
+          若只加 className,React 复用同一节点,animation 只在首次生效。
+          动画定义在 index.css 的 .fluent-page-enter(容器淡入 + 内部块错峰 3px 上浮,
+          var(--motion-base)=180ms),并已被 prefers-reduced-motion 覆盖。
+          设计换过三次,来龙去脉见 index.css「Fluent 动效系统」与 fluentMotion.test.mjs 第 6 节。 */}
+      <div
+        key={`${section}/${activeSubPath || ''}`}
+        className="container mx-auto px-4 md:px-6 py-6 max-w-6xl fluent-page-enter"
+      >
+        {section === 'Home' && <HomeRecommendations />}
+        {section === 'Download' && <Download downloadRequest={downloadRequest} />}
+        {section === 'Settings' && <Settings />}
+        {section === 'MyPlaylist' && <MyPlaylist />}
+        {section === 'Recent' && <RecentlyPlayed />}
+        {section === 'Local' && <LocalMusic />}
+        {section === 'Offline' && <OfflineMusic />}
+        {section === 'Users' && isAdmin && <UserManagement />}
+        {section === 'FAQ' && <HelpPage />}
+        {section === 'More' && <MorePage onNavigate={navigate} />}
+      </div>
+    </Suspense>
+  );
+});
 
 // AuthedApp:根据登录态决定渲染登录页还是主应用。
 function AuthedApp() {

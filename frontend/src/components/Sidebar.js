@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
   Clock, Download, HardDriveDownload, HelpCircle, Home, LogOut, Menu,
   Music, Search, Settings, Users,
@@ -39,7 +39,12 @@ const GROUPS = [
 const MOBILE_TABS = GROUPS.flatMap((g) => g.items).filter((i) => i.primary);
 
 // 桌面左侧固定栏
-export function Sidebar({ currentSection, currentSubPath, onNavigate }) {
+//
+// memo(2026-12 切页性能):AppShell 会因播放器状态/提示条重渲染,每次都会
+// 把新 props 传下来;而这里真正会变的只有 currentSection / currentSubPath。
+// 歌单列表订阅的是 CollectionsContext,数据变化时照样更新 ——
+// memo 挡住的只是"与侧栏无关的父级重渲染"。onNavigate 已在父级 useCallback 稳定。
+export const Sidebar = memo(function Sidebar({ currentSection, currentSubPath, onNavigate }) {
   const { user, isAdmin, logout, desktop } = useAuth();
   return (
     <aside className="hidden h-full w-60 flex-shrink-0 flex-col overflow-y-auto scroll-area border-r border-border surface-rail lg:flex">
@@ -125,7 +130,7 @@ export function Sidebar({ currentSection, currentSubPath, onNavigate }) {
       )}
     </aside>
   );
-}
+});
 
 // 侧栏自建歌单列表
 function PlaylistNav({ currentSection, currentSubPath, onNavigate }) {
@@ -204,7 +209,7 @@ function PlaylistNav({ currentSection, currentSubPath, onNavigate }) {
 // 改成页面后:内容用整页高度、可直达/刷新/前进后退、返回键天然可用,
 // 也与桌面侧栏语义一致 —— 底部 Tab 是「页面切换器」,不是弹层开关。
 // currentSubPath 属 props 契约(父组件会传),当前 UI 未用到,按 _ 前缀约定显式表示"收下不用"。
-  export function MobileTabBar({ currentSection, currentSubPath: _currentSubPath, onNavigate }) {
+  export const MobileTabBar = memo(function MobileTabBar({ currentSection, currentSubPath: _currentSubPath, onNavigate }) {
   return (
     <nav
       className="fixed inset-x-0 bottom-0 z-tabbar flex items-stretch border-t border-border surface-dock lg:hidden"
@@ -269,4 +274,4 @@ function PlaylistNav({ currentSection, currentSubPath, onNavigate }) {
       </a>
     </nav>
   );
-}
+});

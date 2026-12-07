@@ -1923,6 +1923,22 @@ select[class*="text-"] {
    立刻出现,反而比第 2 项还早,列表顺序全乱。 */
 .space-y-0\.5 > *:nth-child(n + 10) { animation-delay: 810ms; }
 
+/* ★ 性能封顶:入场动画只给前 32 项(2026-12,用户报「切页面的时候卡」)。
+   原先这条规则对**每一个**子元素生效:一个 400 首的本地库/歌单,切进去的瞬间
+   浏览器要同时启动 400 个 transform+opacity 动画,每个带动画的元素都会被提升为
+   合成层 —— 首帧主线程与合成器一起被压满,表现就是切页那一下明显掉帧。
+
+   为什么封在 32 而不是 10(延迟封顶的位置):
+   · 视口内一屏大约只能看到 9~13 行(行高 ~72px),32 已覆盖"看得见的全部";
+   · 搜索结果由 useLiveCheck **渐进追加**,新行可能落在第 13~30 位。
+     只做前 10 项的话,这些"刚出来、正被用户看到"的行会丢掉划入动画。
+
+   屏幕外的行本来就不参与绘制,所以视觉上与原来完全等价:
+   第 33 项起直接以终态出现(与第 10 项起"同时出现"的既有设计一致)。
+   必须写在上面那条 delay 规则**之后** —— 两者特异性相同(0,2,0),
+   靠书写顺序决定胜负。 */
+.space-y-0\.5 > *:nth-child(n + 33) { animation: none; }
+
 /* 旧类保留(其他地方可能引用),与上面同一动画 */
 /* 注意:.fluent-item-enter 已删除 —— 它与 `[class*="space-y-"] > *` 全局规则
    完全重复,且没有任何组件引用(测试 #10 会拦这种死代码)。
@@ -2211,6 +2227,12 @@ button:disabled,
 [class*="space-y-"]:not(.space-y-0\.5):not(.fluent-page-enter > *) > *:nth-child(5) { animation-delay: 240ms; }
 [class*="space-y-"]:not(.space-y-0\.5):not(.fluent-page-enter > *) > *:nth-child(6) { animation-delay: 300ms; }
 [class*="space-y-"]:not(.space-y-0\.5):not(.fluent-page-enter > *) > *:nth-child(n + 7) { animation-delay: 360ms; }
+
+/* 与上面歌曲列表同理:动画只给前 32 项,屏幕外的元素不再各自启动动画。
+   这条是通用规则(设置页卡片、首页各 section 等),列表长度通常不大,
+   封顶只是兜底;真正受益的是"误用 space-y-* 放大列表"的场景。
+   特异性(0,4,0)高于上面几条(0,3,0),书写顺序并非必需,但保持一致便于阅读。 */
+[class*="space-y-"]:not(.space-y-0\.5):not(.fluent-page-enter > *) > *:nth-child(n + 33) { animation: none; }
 
 /* 注意:原先这里有一段 `button[class*="hover:shadow"]` 悬停抬起规则,已删除(2026-11)。
    全站没有任何 button/a 带 hover:shadow-* 类,它从未命中过;而且它的 `transition`

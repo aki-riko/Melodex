@@ -41,7 +41,9 @@ assert.ok(
 // 就会漏过去(实测踩到过),必须锁住这个属性本身。
 // 注意只检查 MobileTabBar 那一段:桌面侧栏 PlaylistNav 的「+」菜单是**真正的
 // 弹出菜单**,那里用 aria-expanded 是正确语义,不能一并禁掉。
-const tabBarStart = shell.indexOf('export function MobileTabBar');
+// 锚点接受两种写法:普通函数导出,以及 memo() 包装后的 const 导出
+// (2026-12 给组件加 memo 时,原锚点只认 `export function` 会直接失效)。
+const tabBarStart = shell.search(/export (?:function|const) MobileTabBar/);
 assert.ok(tabBarStart >= 0, '找不到 MobileTabBar,测试需要更新锚点');
 // 必须先剥注释:本文件里就有解释"为什么不用 aria-expanded"的注释,
 // 直接正则扫会把说明文字当成违规(实测踩到过,测试自伤)。
