@@ -1964,6 +1964,20 @@ select[class*="text-"] {
   contain-intrinsic-size: auto 240px;
 }
 
+/* ---- 媒体卡片:屏幕外 / 横向滑出视口的卡片跳过渲染(2026-12 真机 CDP 实测)----
+   首页一次渲染 188 张卡片封面,视口内只看到 1 个分组的前几张。
+   卡片级比 section 级更细:真机对照实测切进首页的 long task 102~182ms → **63~96ms**,
+   最大帧 116ms → **16.8~83ms**,且横向滑出视口的卡片不再触发图片加载。
+
+   钩子是 MEDIA_CARD_BASE 里的 `media-card` 类(首页 / 找歌 / 搜索结果共用同一基类),
+   不在 CSS 里靠 Tailwind 类名猜 —— 那是生成后的产物名,随时会变。
+   估算高度 210px 对应手机端 136px 宽卡片(封面 136 + 内边距 + 两行标题);
+   `auto` 关键字让浏览器记住渲染后的真实高度,桌面端更宽更高的卡片也会被自动修正。 */
+.media-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 210px;
+}
+
 /* 旧类保留(其他地方可能引用),与上面同一动画 */
 /* 注意:.fluent-item-enter 已删除 —— 它与 `[class*="space-y-"] > *` 全局规则
    完全重复,且没有任何组件引用(测试 #10 会拦这种死代码)。

@@ -27,7 +27,9 @@ import { cn } from './cn';
  *    排在 `w-[9rem]` 之后 —— 换个任意值就可能翻过来。所以宽度必须**二选一**传进来。
  */
 export const MEDIA_CARD_BASE =
-  'group rounded-lg border border-transparent text-left '
+  // media-card 只作 CSS 钩子:index.css 里给它挂 content-visibility,
+  // 让屏幕外/横向滑出视口的卡片跳过渲染(2026-12 真机实测,见下方说明)。
+  'media-card group rounded-lg border border-transparent text-left '
   + 'transition-colors duration-base ease-standard '
   + 'hover:border-border hover:bg-secondary/60 '
   + 'focus-visible:border-border focus-visible:bg-secondary/60';
