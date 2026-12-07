@@ -158,16 +158,87 @@ MobileTabBar")。已改为 `/export (?:function|const) MobileTabBar/`。
 列表长度已经不是切页瓶颈**,这正是"动画只给前 32 项"要达到的效果。
 每次切页产生 24~185 帧,与 180~420ms 的入场动画时长吻合,说明统计确实覆盖了切页过程。
 
-**数据边界(别过度解读)**:① 没做修复前/后的 A/B —— 回退镜像后 PWA Service Worker
-仍可能供新资源,测出来的"旧版"不可信,所以不做(需要 A/B 得先清 SW 缓存);
+**数据边界(别过度解读)**:① 同页的 `Janky frames (legacy)`(68~89%)是旧口径,
+高刷屏上普遍虚高,**不采纳**,只看 `Janky frames` 与 percentile;
 ② `gfxinfo` 主口径是应用进程;WebView 的 Chromium 渲染在独立进程,合成帧经应用 Surface,
-帧数与切页动画对得上,但**它不是 Chromium 内部的 long task 统计**;
-③ 同页的 `Janky frames (legacy)`(68~89%)是旧口径,高刷屏上普遍虚高,**不采纳**,
-只看 `Janky frames` 与 percentile。
+帧数与切页动画对得上,但**它不是 Chromium 内部的 long task 统计**。
 
-**未验证**:没有真机 Performance 面板的 long task/火焰图;进一步的大招(给行加
-`content-visibility: auto` 跳过屏幕外渲染)会改变滚动条估算与 `scrollIntoView` 行为,
-在没有性能面板证据前**不做**。
+### 长列表:切页卡顿的真正大头(2026-12-08 第二轮,CDP 实测)
+
+第一轮(gfxinfo)只看到"帧掉了几次",拿不到**哪个页面、哪段代码**。用户要求
+"开 WebView 调试再跑"之后,拿到了 Chromium 侧的 long task 数据,**结论推翻了初判**:
+
+| 页面 | 主区 DOM 节点 | 切页长任务 | 最大帧 |
+|---|---|---|---|
+| 找歌 `#download` | 343 | 0 | 33ms |
+| 更多 `#more` | 110 | 0 | 33ms |
+| 首页 `#home` | 1801 | 1×~100ms | 133ms |
+| 曲库 `#local` | 3253 | 2~3×~100ms | 150ms |
+| **最近播放 `#recent`** | **15478** | **8~9 个,合计 1.4~1.7s,最大 494ms** | **633ms** |
+
+根因不是动画,是**长列表一次性全量挂载**:后端播放历史封顶 500 条,
+前端就挂 500 个 SongRow —— 15478 个节点,其中约 488 行在屏幕外
+(视口 794px / 行高 65px,一屏只看得到 12 行)。
+
+**两处修法(都实测过)**:
+
+1. `index.css` 给 `.space-y-0.5 > *` 加 `content-visibility: auto` +
+   `contain-intrinsic-size: auto 65px` —— 屏幕外的行跳过布局/绘制。
+   在真机上用 CDP 注入同一段 CSS 做 A/B(#recent 长任务 1741→608ms、
+   最大帧 366→216ms;#local 176→97ms、133→50ms),确认有效才写进代码。
+   `contain-intrinsic-size` 的 `auto` 关键字让浏览器记住每行真实高度(实测 56~98px),
+   只有从未渲染过的行才用 65px 估算,滚动条长度基本准确。
+2. `hooks/useProgressiveList.js` + 四个长列表页(最近播放 / 曲库 / 自建歌单 /
+   平台歌单详情):**首屏 60 行,IntersectionObserver 哨兵滚到接近底部再追加 100 行**。
+   `content-visibility` 只能省掉渲染,React 仍要创建 500 个组件 —— 剩下的约 310ms
+   长任务就来自这里,必须靠少挂载解决。
+   - **刻意不重置 limit**:调用方普遍传 `filter.filtered`,那个数组每次渲染都可能是新引用;
+     依赖它会让"每渲染一次就重置回首屏"抖动。limit 只增不减,列表变短时自然显示全部,
+     仍然正确。
+   - 队列/批量下载/播放全部仍用**完整列表**,分页只影响挂载。
+
+**复测(同一台设备,同一操作序列)**:
+
+| 页面 | 优化前 | 优化后 |
+|---|---|---|
+| 最近播放 | 15478 节点 / 长任务 1409ms / 最大帧 633ms | **1944 节点 / 69ms / 117ms** |
+| 曲库 | 3253 节点 / 251ms / 150ms | **1970 节点 / 60~107ms / 133ms** |
+| 找歌 / 更多 | 0 | 0 |
+
+剩每页 0~107ms(一帧级别),首页那 ~90ms 与 188 张封面图渲染相关,暂未继续拆。
+
+### 怎么开 WebView 调试(2026-12 实操,复用方法)
+
+Capacitor 的调试开关默认**跟随构建类型**(`CapConfig` 读
+`android.webContentsDebuggingEnabled`,缺省值 = `isDebug`),但本项目
+`capacitor.config.json` 里曾显式写死 `false`,把 debug 包也关掉了。现在该字段已删除:
+debug 自动开、release 仍默认关。
+
+**正式包**是 CI release 签名,本机 debug 签名不能覆盖安装;卸载重装会清空
+登录态/设置/离线缓存。**并排装一个调试包**是代价最小的做法:
+
+```bash
+# applicationId 可被 gradle property 覆盖(默认值不变)
+ORG_GRADLE_PROJECT_melodexApplicationId=life.nineli.melodex.perf \
+MELODEX_JAVA_HOME="C:\Program Files\Microsoft\jdk-21.0.11.10-hotspot" \
+pwsh -NoProfile -File android/build.ps1 -Tasks assembleDebug
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+调试包与原 App 数据完全隔离(重新登录一次即可),测完 `adb uninstall life.nineli.melodex.perf`。
+
+连接 CDP(**WebView 的 socket 名带进程 pid,重启 App 后会变**):
+
+```bash
+SOCK=$(adb shell "cat /proc/net/unix | grep webview_devtools_remote | sed 's/.*@//'" | tr -d '\r' | head -1)
+adb forward tcp:9222 localabstract:$SOCK
+curl --noproxy "*" http://127.0.0.1:9222/json      # 拿 webSocketDebuggerUrl
+```
+
+之后用 Node 内置 WebSocket(Node 22+)直连 `Runtime.evaluate` 即可注入探针、
+程序化切页、读回 long task 与帧间隔。**注意 CSS 类名 `.space-y-0.5` 写在
+`querySelectorAll` 里必须转义成 `.space-y-0\\.5`,否则报 "not a valid selector"**
+(踩过一次,表达式静默失败)。
 
 ## 多用户隔离 + 两级 RBAC(2026-06 新增)
 
