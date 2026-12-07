@@ -1903,6 +1903,16 @@ select[class*="text-"] {
    列表项的"依次划入"是展示型动效,和控件反馈不是同一档节奏。 */
 .space-y-0\.5 > * {
   animation: fluent-list-item-in 420ms var(--ease-emphasized) both;
+  /* ★ 屏幕外的行跳过布局/绘制(2026-12 真机 CDP 实测)。
+     「最近播放」500 行 = 15478 个 DOM 节点,其中 488 行在屏幕外却全部真实渲染:
+     切页时长任务合计 1.7s、最大帧 383ms。
+     加这两行后同一操作降到 0.6s / 216ms(-64% / -48%);
+     「曲库」632 首从 176ms / 133ms 降到 100ms / 50ms(-44% / -62%)。
+     contain-intrinsic-size 的 auto 关键字会让浏览器记住每行渲染过的真实高度
+     (实测 56~98px),只有从未渲染过的行才用 65px 估算,所以滚动条长度基本准确。
+     React 仍会创建这些组件(JS 成本消不掉),减少行数的优化见 useProgressiveList。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 65px;
 }
 
 /* 依次延迟:第 n 项 (n-1)×90ms,第 10 项起封顶。

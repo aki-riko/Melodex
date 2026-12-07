@@ -8,6 +8,7 @@ import { useBulkActions } from '../hooks/useBulkActions';
 import { songIdentityKey } from '../utils/songIdentity';
 import LoadingState from './LoadingState';
 import { useCachedRefresh } from '../hooks/useCachedRefresh';
+import { useProgressiveList } from '../hooks/useProgressiveList';
 import Button from '../ui/Button';
 import StatusLine from '../ui/StatusLine';
 import EmptyState from '../ui/EmptyState';
@@ -34,6 +35,8 @@ const PlaylistSongs = ({ meta, onBack }) => {
   const showLyric = songLyric.open;
 
   const songs = state.data?.songs || [];
+  // 推荐/平台歌单可能有几百首,同样渐进挂载;队列与批量下载仍用完整 songs。
+  const list = useProgressiveList(songs);
   const {
     bulkDownload, bulkCache, bulkCopy,
     handleDownloadAll, handleCacheAll, handleCopyToMine, hasAnyState,
@@ -134,7 +137,7 @@ const PlaylistSongs = ({ meta, onBack }) => {
         <>
           <SongListHeader />
           <div className="space-y-0.5">
-            {songs.map((song, idx) => (
+            {list.visible.map((song, idx) => (
               <SongRow
                 key={songIdentityKey(song) || `${song.source}-${song.id}-${idx}`}
                 song={song}
@@ -146,6 +149,9 @@ const PlaylistSongs = ({ meta, onBack }) => {
                 onShowLyric={showLyric}
               />
             ))}
+            {list.hasMore && (
+              <div ref={list.sentinelRef} className="h-px" aria-hidden="true" />
+            )}
           </div>
         </>
       )}

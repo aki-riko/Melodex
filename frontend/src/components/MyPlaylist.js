@@ -28,6 +28,7 @@ import { MenuPopover, MenuItem } from '../ui/Menu';
 import { useBackLayer } from '../contexts/backNavigation.js';
 import { pushRouteEntry } from '../contexts/routeHistory.js';
 import { usePageSongFilter } from '../hooks/useSongFilter';
+import { useProgressiveList } from '../hooks/useProgressiveList';
 
 // 稳定的空数组引用:数据未就绪时不要每次渲染都新建 [],否则会不断改变
 // useBulkActions 的 useCallback 依赖,产生无意义的重建。
@@ -95,6 +96,9 @@ export default function MyPlaylist() {
     enabled: collectionId != null,
     resetKey: collectionId,
   });
+  // 长列表渐进渲染:自建歌单常有几百首,全量挂载时切页会有可感知的长任务。
+  // 队列/批量操作仍用完整列表(`filter.filtered`),只是分屏挂载。
+  const list = useProgressiveList(filter.filtered);
 
   // 失败反馈:按错误对象去重,StrictMode 重复挂载 effect 不会连弹两次。
   useEffect(() => {
@@ -330,7 +334,7 @@ export default function MyPlaylist() {
         <>
           <SongListHeader />
           <div className="space-y-0.5">
-            {filter.filtered.map((song, i) => (
+            {list.visible.map((song, i) => (
               <SongRow
                 key={songIdentityKey(song)}
                 song={song}
@@ -348,6 +352,9 @@ export default function MyPlaylist() {
                 removeHint={rowRemoveHint}
               />
             ))}
+            {list.hasMore && (
+              <div ref={list.sentinelRef} className="h-px" aria-hidden="true" />
+            )}
           </div>
         </>
       )}

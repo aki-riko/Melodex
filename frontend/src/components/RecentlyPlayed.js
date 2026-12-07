@@ -19,6 +19,7 @@ import Button from '../ui/Button';
 import StatusLine from '../ui/StatusLine';
 import EmptyState from '../ui/EmptyState';
 import DetailHeader from '../ui/DetailHeader';
+import { useProgressiveList } from '../hooks/useProgressiveList';
 
 // 最近播放页:列出按用户隔离的播放历史(后端 played_at 降序,封顶 500)。
 // 播放任意一首会以整张历史为队列;支持清空 / 删单条。
@@ -33,6 +34,9 @@ export default function RecentlyPlayed() {
   // resetKey=user.id：换账号后过滤词要清，否则会拿上一个账号的搜索词筛新列表。
   const filter = usePageSongFilter({ songs, label: '最近播放', resetKey: user?.id || 0 });
   const downloadTasks = useScopedBulkState(SERVER_DOWNLOAD_BULK_IDLE, 'recent-download');
+  // 后端封顶 500 条历史,全量挂载要 1.5 万个 DOM 节点(实测切页长任务 1.7s)。
+  // 渐进渲染:先挂 60 行,滚到底部前再追加 —— 批量下载/队列仍用完整列表。
+  const list = useProgressiveList(filter.filtered);
   const taskKey = `user:${user?.id || 0}:recent:all`;
   const bulkDownload = downloadTasks.getState(taskKey);
 
@@ -183,7 +187,7 @@ export default function RecentlyPlayed() {
         <>
           <SongListHeader />
           <div className="space-y-0.5">
-            {filter.filtered.map((song, i) => (
+            {list.visible.map((song, i) => (
               <SongRow
                 key={`${song.source}-${song.id}`}
                 song={song}
@@ -198,6 +202,9 @@ export default function RecentlyPlayed() {
                 removeHint="只删除这条播放记录"
               />
             ))}
+            {list.hasMore && (
+              <div ref={list.sentinelRef} className="h-px" aria-hidden="true" />
+            )}
           </div>
         </>
       )}

@@ -9,6 +9,7 @@ import LoadingState from './LoadingState';
 import CoverMosaic from './CoverMosaic';
 import { useCachedRefresh } from '../hooks/useCachedRefresh';
 import { usePageSongFilter } from '../hooks/useSongFilter';
+import { useProgressiveList } from '../hooks/useProgressiveList';
 import { songIdentityKey } from '../utils/songIdentity';
 import Button from '../ui/Button';
 import Segmented from '../ui/Segmented';
@@ -23,6 +24,10 @@ const UNKNOWN_ALBUM = '未知专辑';
 // 每页曲目数。旧实现用 `limit: 0` 一次拉全量(实测 632 首),首屏要等整库序列化完才出第一行;
 // 现在首屏只要 100 首,其余用「加载更多」按 offset 增量追加。
 const PAGE_SIZE = 100;
+// 专辑详情未打开时的占位。必须是**稳定引用** —— 每次渲染新建空数组会让
+// useProgressiveList 每次都当成「列表变了」,虽然它不重置 limit,
+// 但保持引用稳定是这类 hook 的基本前提,免得以后加依赖时踩坑。
+const EMPTY_SONGS = [];
 
 // 跨页去重键:与 SongRow 的 key 取法一致。删除一页后 offset 会前移,
 // 极端情况下后端可能返回已加载过的行,靠它兜住重复渲染。
@@ -109,6 +114,10 @@ export default function LocalMusic() {
   // 顶部搜索框在本页 = 筛「已下载」（「其他页面的搜索应对应当前列表」）。
   // 专辑视图也走同一份过滤结果：筛歌词后按专辑分组，分组自然只剩命中的专辑。
   const filter = usePageSongFilter({ songs: tracks, label: '已下载' });
+  // 长列表渐进渲染(2026-12 真机实测:600+ 行的列表切页会有 2~3 个 ~100ms 长任务)。
+  // 主列表与专辑详情各一份;专辑的歌单可能几百首,同样适用。
+  const list = useProgressiveList(filter.filtered);
+  const albumList = useProgressiveList(openAlbum?.songs || EMPTY_SONGS);
   const filteredAlbums = useMemo(
     () => (filter.active ? groupByAlbum(filter.filtered) : albums),
     [filter.active, filter.filtered, albums],
@@ -214,7 +223,7 @@ export default function LocalMusic() {
         />
         <SongListHeader />
         <div className="space-y-0.5">
-          {songs.map((song, i) => (
+          {albumList.visible.map((song, i) => (
             <SongRow
               key={songIdentityKey(song) || `${song.source}-${song.id}`}
               song={song}
@@ -228,6 +237,9 @@ export default function LocalMusic() {
               removeHint="会移除磁盘上的文件"
             />
           ))}
+          {albumList.hasMore && (
+            <div ref={albumList.sentinelRef} className="h-px" aria-hidden="true" />
+          )}
         </div>
       </div>
     );
@@ -349,7 +361,7 @@ export default function LocalMusic() {
         <>
           <SongListHeader />
           <div className="space-y-0.5">
-            {filter.filtered.map((song, i) => (
+            {list.visible.map((song, i) => (
               <SongRow
                 key={trackKey(song)}
                 song={song}
@@ -364,6 +376,9 @@ export default function LocalMusic() {
                 removeHint="会移除磁盘上的文件"
               />
             ))}
+            {list.hasMore && (
+              <div ref={list.sentinelRef} className="h-px" aria-hidden="true" />
+            )}
           </div>
         </>
       )}
