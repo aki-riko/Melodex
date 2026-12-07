@@ -143,9 +143,31 @@ Android 上优先用它并订阅 `onConfigurationChanged`;Web 端仍用 matchMed
 MobileTabBar")。已改为 `/export (?:function|const) MobileTabBar/`。
 教训:**给导出组件套 memo 前,先 grep 一遍门禁里的 `export function` 锚点。**
 
-**未验证**:没有真机 Performance 面板/安卓跑帧数据,以上是代码级可证的优化。
-进一步的大招(给行加 `content-visibility: auto` 跳过屏幕外渲染)收益更大但会改变
-滚动条估算与 `scrollIntoView` 行为,没有真机数据前**不做**。
+**真机数据(2026-12-08,OPPO PKG110 / Android 17,线上版本 d09cc5c)**。
+"安卓连上了"之后用 adb 量的 —— 无 CDP(正式包没开 WebView 调试),用
+`dumpsys gfxinfo life.nineli.melodex` 读应用 RenderThread 的帧统计。方法:
+每轮 `reset` → 用 `adb shell input tap` 点底部 Tab 切页 → 等 2s → 读。
+
+| 场景 | 帧数 | Janky | 比例 | 50th |
+|---|---|---|---|---|
+| 连续切 8 个页面 | 370 | 22 | 2.37% | 14ms |
+| 曲库(632 首,长列表)×4 轮 | 79/184/80/81 | 4/3/3/3 | 1.6~5.1% | 13~16ms |
+| 「更多」(短页面)对照 ×2 | 24/25 | 1/1 | 4.0% | 10~15ms |
+
+**关键结论:632 首的曲库页 jank 比例与短页面相当(1.6~3.8% vs 4%)——
+列表长度已经不是切页瓶颈**,这正是"动画只给前 32 项"要达到的效果。
+每次切页产生 24~185 帧,与 180~420ms 的入场动画时长吻合,说明统计确实覆盖了切页过程。
+
+**数据边界(别过度解读)**:① 没做修复前/后的 A/B —— 回退镜像后 PWA Service Worker
+仍可能供新资源,测出来的"旧版"不可信,所以不做(需要 A/B 得先清 SW 缓存);
+② `gfxinfo` 主口径是应用进程;WebView 的 Chromium 渲染在独立进程,合成帧经应用 Surface,
+帧数与切页动画对得上,但**它不是 Chromium 内部的 long task 统计**;
+③ 同页的 `Janky frames (legacy)`(68~89%)是旧口径,高刷屏上普遍虚高,**不采纳**,
+只看 `Janky frames` 与 percentile。
+
+**未验证**:没有真机 Performance 面板的 long task/火焰图;进一步的大招(给行加
+`content-visibility: auto` 跳过屏幕外渲染)会改变滚动条估算与 `scrollIntoView` 行为,
+在没有性能面板证据前**不做**。
 
 ## 多用户隔离 + 两级 RBAC(2026-06 新增)
 
