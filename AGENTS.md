@@ -1290,7 +1290,7 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 
 ### 查看并导入「他人的」公开歌单(2026-12 新增)
 
-导入弹窗里可以填**别人的用户 ID 或主页链接**,查看并导入 TA 公开的歌单(同样走引用型导入,
+导入弹窗里可以填**别人的用户 ID、昵称或主页链接**,查看并导入 TA 公开的歌单(同样走引用型导入,
 选中卡片后照常自动下载到服务器)。
 
 - **入口与参数**:`GET /api/v1/user_playlists?uid=<数字ID或主页链接>&sources=<单源>`。
@@ -1307,21 +1307,37 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
   `id`/`uin`/`uid`,**网易 `#/user/home?id=` 的 id 在 fragment 里,必须连 fragment 一起解析**。
   歌单/专辑/歌曲链接明确 400 —— 它们的查询串里也有数字 id,拿来当 uid 会静默查错人。
   QQ 的加密 uin(`oi4zNKckowE57z**`)不能用于该接口,也一并拒绝。
+- **按昵称搜用户(2026-12-08 加)**:`GET /api/v1/user_search?source=netease&keyword=伤心的律师`
+  → `{users:[{user_id,nickname,avatar,playlist_count}]}`。网易走 web 搜索 `type=1002`
+  (真实探测精确命中 `userId=470170473`);**QQ 没有公开用户搜索** —— musicu
+  `SearchCgiService` 各 `search_type` 的 `body.user.list` 恒为空(连「周杰伦」都查不到),
+  老 soso 用户搜索接口 404,故 `userSearchSourceNames` 只含 netease,QQ 返回 400 并提示
+  改填数字 uin / 主页链接。前端按输入形态分流:纯数字或带 `/?#` → 当 uid/链接后端规范化;
+  其余纯文字 → 先搜用户,展示候选(头像/昵称/ID/歌单数),点选后再拉歌单。
+- **★ 真实事故(2026-12-08,有线上日志)**:用户填昵称「伤心的律师」→ 后端 400
+  (`uid=%E4%BC%A4%E5%BF%83%E7%9A%84%E5%BE%8B%E5%B8%88`)→ 前端 `load` 的 catch 里
+  `setTabs([])` 把整个弹窗清空,**输入框一起消失**,用户无法纠正。现在只有「我的歌单」
+  本身加载失败才清空;查看他人失败保留原列表与输入框(门禁:
+  `npm run test:user-playlists` 的「查看他人失败不得清空弹窗」一条)。
 - **★ 顺带修掉的既有真 bug:QQ「我的歌单」一直是空的**。`fcg_user_created_diss` 的字段名与
   搜索/分类接口不同(真实响应实测):`diss_name` / `diss_cover` / `song_cnt` / `listen_num` / `tid`,
   而 `_playlist` 原先只认 `dissname` / `imgurl` / `song_count` / `listennum` / `dissid`,
   于是每项 id 解析为空被过滤。现已两种字段名都认;`tid=0` 的「QZone背景音乐」目录项必须过滤;
   列表项没有 creator,昵称在 `data.hostname` 上。
 - **前端**:`ImportPlaylistModal` 源分栏下方一个输入框 + 「查看」按钮,只查当前选中的源
-  (网易 uid 与 QQ uin 不是同一套编号);查看态显示「正在查看用户 X 的歌单 + 返回我的歌单」。
-- **门禁**:`npm run test:user-playlists`(弹窗→路由→core→sidecar 四层接线 + QQ 字段名);
-  Go `TestNormalizeUserPlaylistUID*`、`TestUserPlaylistsRouteWithUIDUsesProfileProvider`、
-  `TestUserPlaylistsRouteRejectsInvalidUID`;Python `UserPlaylistsByUserIDTests`(3 条)。
+  (网易 uid 与 QQ uin 不是同一套编号);查看态显示「正在查看用户 X 的歌单 + 返回我的歌单」;
+  昵称命中多个用户时展示候选列表(最多 44px 高滚动区)。
+- **门禁**:`npm run test:user-playlists`(弹窗→路由→core→sidecar 四层接线 + QQ 字段名 +
+  昵称分流 + 「失败不得清空弹窗」);Go `TestNormalizeUserPlaylistUID*`、
+  `TestUserPlaylistsRouteWithUIDUsesProfileProvider`、`TestUserPlaylistsRouteRejectsInvalidUID`、
+  `TestUserSearchRouteReturnsCandidates`、`TestUserSearchRouteRejectsUnsupportedSource`;
+  Python `UserPlaylistsByUserIDTests`(3 条)+ `UserSearchTests`(2 条)。
 - **真实端到端(2026-12,本机二进制 + 本机 sidecar + 真实上游)**:网易 uid=639943 →
   25 张(含「周杰伦-喜欢的音乐」107 首);主页链接规范化后同样命中;QQ uin=3413833718 →
   4 张(含 `tid=9795841986`,22 首,creator=腾讯音乐人,cover 齐全);QQ 隐私用户 →
-  tab.error 带 code=4000;非法 uid → 400。
-- **未验证**:没有在真机浏览器里目视确认新输入框的排版/观感。
+  tab.error 带 code=4000;非法 uid → 400;昵称「伤心的律师」→ 470170473 → 38 张歌单;
+  QQ 昵称搜索 → 400「不支持按昵称搜索」。
+- **未验证**:没有在真机浏览器里目视确认候选列表与输入框的排版/观感。
 
 ## 歌单/专辑详情与「按 ID 取址」(2026-12 修)
 
