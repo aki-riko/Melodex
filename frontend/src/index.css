@@ -1949,6 +1949,21 @@ select[class*="text-"] {
    靠书写顺序决定胜负。 */
 .space-y-0\.5 > *:nth-child(n + 33) { animation: none; }
 
+/* ---- 首页推荐分组:屏幕外的整组跳过渲染(2026-12 真机 CDP 实测)----
+   首页一次挂 7 个 section、188 张卡片封面,切进来时有 2 个长任务(合计 133~178ms、
+   最大帧 116ms),而视口 794px 只看得到第一个分组。
+   给推荐分组套 content-visibility 后:长任务降到 1 个(86~116ms)、**最大帧 116→33~50ms**。
+
+   实测高度:普通分组 234~251px(取 240 估算),分类浏览 3688px 且会持续增长。
+   ⚠ 分类浏览(aria-labelledby="home-categories")**不能加**:它是无限滚动,
+   触底哨兵就在 section 内部 —— 整组被 content-visibility 跳过时子元素没有几何,
+   IntersectionObserver 永远不触发,加载更多会失效。
+   `auto` 关键字让浏览器记住渲染后的真实高度,只有从未渲染过的分组用 240px 估算。 */
+.home-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
 /* 旧类保留(其他地方可能引用),与上面同一动画 */
 /* 注意:.fluent-item-enter 已删除 —— 它与 `[class*="space-y-"] > *` 全局规则
    完全重复,且没有任何组件引用(测试 #10 会拦这种死代码)。

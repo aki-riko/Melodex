@@ -425,7 +425,7 @@ export default function HomeRecommendations() {
               ★ 这一行只放前 MIXED_ROW_LIMIT 张（18 = 3 屏），
                 完整的在各源分组与「分类浏览」里 —— hint 要说明，
                 否则用户会以为总数就是这 18 张。 */}
-          <section aria-labelledby="home-mixed">
+          <section className="home-section" aria-labelledby="home-mixed">
             <SectionHeader
               id="home-mixed"
               title="为你推荐"
@@ -443,7 +443,10 @@ export default function HomeRecommendations() {
 
           {/* 按源分组:想专挑某个平台时可以逐组看 */}
           {groups.map((group) => (
-            <section key={group.source} aria-labelledby={`home-${group.source}`}>
+            // 屏幕外的分组整组跳过渲染(见 index.css .home-section)。
+            // ⚠ 不要加到下面的 CategoryBrowser:它是无限滚动,哨兵在 section 内部,
+            //   整组被跳过时哨兵没有几何,加载更多会永远不触发。
+            <section className="home-section" key={group.source} aria-labelledby={`home-${group.source}`}>
               <SectionHeader
                 id={`home-${group.source}`}
                 title={group.sourceName}
