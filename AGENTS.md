@@ -1188,8 +1188,24 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 ## 自建歌单 + m3u 导入(2026-06 新增)
 
 - **后端早有完整歌单 CRUD**(`collection.go`,SQLite 存 `data/settings.db` 的 collections/saved_songs 表,**非单独 favorites.db**——所有数据都在 settings.db 一个文件,迁移/备份保住它即可)。路由 `/music/collections`:GET 列 / POST 建 / PUT 改 / DELETE 删 / GET·POST·DELETE `/:id/songs` 看·加·移歌。前端 `services/collections.js` 封装。
-- **前端自建歌单**:Sidebar「我的歌单」组列出 + 「+」弹出菜单(新建空歌单 / 导入 m3u);SongRow 的「+」(ListPlus)弹 AddToPlaylistModal 选歌单加入;MyPlaylist 是歌单详情页(播放全部/移歌/删歌单)。playlistBus 区分推荐歌单(id+source→Trending)vs 自建歌单(collectionId→MyPlaylist);`requestOpenPlaylist` 派发延 60ms 否则切页后目标组件未挂载收不到事件。
+- **前端自建歌单**:Sidebar「我的歌单」组列出 + 「+」弹出菜单(新建空歌单 / 导入 m3u/m3u8 / 从平台导入歌单,实现见 `components/PlaylistCreateMenu.js`,桌面侧栏与移动端「更多」页共用);SongRow 的「+」(ListPlus)弹 AddToPlaylistModal 选歌单加入;MyPlaylist 是歌单详情页(播放全部/移歌/删歌单)。playlistBus 区分推荐歌单(id+source→Trending)vs 自建歌单(collectionId→MyPlaylist);`requestOpenPlaylist` 派发延 60ms 否则切页后目标组件未挂载收不到事件。
 - **m3u/m3u8 导入**(`m3u_import.go`,`POST /music/collections/import_m3u`):解析 `#EXTINF` + 媒体行 → 每条按歌名 `concurrentKeywordSearch` + `sortSongsByRelevance` 取第1名入库 → 返回 {total,matched,skipped}。**关键:优先用媒体行文件名做搜索词**(含分隔符时),因真实 m3u 常 EXTINF 只有歌名、文件名才含"歌手-歌名",用文件名匹配率高(实战 407 首 100% 匹配)。识别 `#EXT-X-` HLS 视频流→拒绝。`.m3u`/`.m3u8` 同一套解析。**坑:前端 importM3U 超时必须放宽到 10min**(默认 30s,百首导入需数分钟会超时失败)。
+
+### 移动端新建 / 导入入口(2026-12 修「手机没法导入歌单」)
+
+- **症状**:桌面侧栏「我的歌单」有「+」菜单,手机端「更多」页只有歌单列表,
+  **没有任何新建/导入入口**,空状态文案还写着「可以在桌面端…新建」——
+  移动端实质上没有任何导入路径。
+- **根因**:菜单、m3u 文件选择、平台导入弹窗全部写死在 `Sidebar` 的 `PlaylistNav` 里,
+  `MorePage` 没有对应实现 —— 功能只在桌面存在。同类教训:搜索建议「曾只修好一边」。
+- **修法**:抽成 `components/PlaylistCreateMenu.js`(`PlaylistCreateMenu` + `PlaylistCreateForm`),
+  桌面侧栏与「更多」页共用;移动端按钮用 44px 触控下限(`h-size-touch`)。
+  `npm run test:back` 的 morePage 套锁「两边都挂同一个组件」+ 三个菜单项齐全,
+  并禁止空状态再提示去桌面端。
+- **★ 安卓文件选择器按 MIME 过滤**:`accept` 只写 `.m3u,.m3u8` 时,从下载目录来的
+  文件常被标成 `application/octet-stream` / `text/plain`,系统选择器里显示为灰色、
+  选不中 —— 看起来同样像"没法导入"。`M3U_ACCEPT` 同时声明
+  `audio/x-mpegurl` / `application/x-mpegurl` / `application/vnd.apple.mpegurl` 等 MIME。
 
 ## 「我的歌单」加载慢:两条根因(2026-10 修复,别再踩)
 

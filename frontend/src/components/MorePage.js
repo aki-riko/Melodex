@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import {
   Clock, HelpCircle, LogOut, Menu, Music, Settings, Users,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCollections } from '../contexts/CollectionsContext';
 import { requestOpenPlaylist } from '../services/playlistBus';
+import { PlaylistCreateForm, PlaylistCreateMenu } from './PlaylistCreateMenu';
 import { cn } from '../ui/cn';
 
 // 「更多」独立页。
@@ -23,6 +25,7 @@ import { cn } from '../ui/cn';
 export default function MorePage({ onNavigate }) {
   const { user, isAdmin, logout, desktop } = useAuth();
   const { collections } = useCollections();
+  const [creating, setCreating] = useState(false);
 
   const navItems = [
     { key: 'Recent', label: '最近播放', icon: Clock },
@@ -38,6 +41,12 @@ export default function MorePage({ onNavigate }) {
       name: collection.name,
       kind: collection.kind,
     });
+  };
+
+  // 新建 / 导入完成后跳进新歌单(与桌面侧栏 PlaylistNav 的 openNew 同义)。
+  const openNew = (collection, name) => {
+    if (!collection || collection.id == null) return;
+    openCollection({ ...collection, name: name || collection.name });
   };
 
   return (
@@ -101,15 +110,35 @@ export default function MorePage({ onNavigate }) {
           <h2 id="more-playlists-title" className="type-micro font-bold uppercase tracking-wider text-muted-foreground">
             我的歌单
           </h2>
-          <span className="type-micro text-muted-foreground nums">
-            {(collections || []).length} 个
-          </span>
+          <div className="flex items-center gap-1">
+            <span className="type-micro text-muted-foreground nums">
+              {(collections || []).length} 个
+            </span>
+            {/* 移动端必须有新建/导入入口(2026-12 用户报「手机没法导入歌单」:
+                这套「+」菜单原先只在桌面侧栏)。按钮用 44px 触控下限。 */}
+            <PlaylistCreateMenu
+              onNavigate={onNavigate}
+              onCreateRequest={() => setCreating(true)}
+              onImported={openNew}
+              buttonClassName="-mr-1 h-size-touch w-size-touch"
+            />
+          </div>
         </div>
 
+        {creating && (
+          <PlaylistCreateForm
+            className="mb-2 px-1"
+            onCreated={(c, nm) => { setCreating(false); openNew(c, nm); }}
+            onCancel={() => setCreating(false)}
+          />
+        )}
+
         {(collections || []).length === 0 ? (
-          <p className="rounded-lg border border-border surface px-4 py-6 text-center type-caption text-muted-foreground">
-            还没有歌单,可以在桌面端或「加入歌单」里新建
-          </p>
+          !creating && (
+            <p className="rounded-lg border border-border surface px-4 py-6 text-center type-caption text-muted-foreground">
+              还没有歌单,点右上角 + 新建或导入
+            </p>
+          )
         ) : (
           <div className="overflow-hidden rounded-lg border border-border surface">
             {collections.map((collection, index) => (

@@ -97,4 +97,38 @@ assert.ok(
   'MorePage 必须 lg:hidden —— 桌面端由左侧栏承担,避免重复导航',
 );
 
+// ---- 6. 移动端必须能新建 / 导入歌单 ----
+// 用户报「手机没法导入歌单」:这套「+」菜单原先只存在于桌面侧栏 PlaylistNav,
+// MorePage 只有歌单列表、没有任何新建/导入入口,空状态文案还写着
+// 「可以在桌面端…新建」—— 移动端实质上没有任何导入路径。
+// 现在两边渲染同一个 PlaylistCreateMenu;这条门禁锁两件事:
+//   ① MorePage 真的挂了这个入口(不是只加 import);
+//   ② 两边共用同一实现,防止以后又只改一边(AGENTS.md「曾只修好一边」)。
+const createMenu = read('src/components/PlaylistCreateMenu.js');
+assert.ok(
+  /<PlaylistCreateMenu/.test(more),
+  'MorePage 必须渲染 <PlaylistCreateMenu> —— 否则移动端没有新建/导入歌单的入口',
+);
+assert.ok(
+  /<PlaylistCreateMenu/.test(shell),
+  '桌面侧栏必须渲染同一个 <PlaylistCreateMenu>,不能各写一套(两处会再次分叉)',
+);
+for (const label of ['新建空歌单', '导入 m3u/m3u8', '从平台导入歌单']) {
+  assert.ok(
+    createMenu.includes(label),
+    `PlaylistCreateMenu 必须提供「${label}」—— 这是移动端唯一的导入入口`,
+  );
+}
+// Android 系统文件选择器按 MIME 过滤:只写 .m3u 扩展名时,从下载目录来的
+// 文件常是 application/octet-stream,会显示为灰色选不中 —— 看起来仍像"没法导入"。
+assert.ok(
+  /audio\/x-mpegurl/.test(createMenu) && /application\/octet-stream/.test(createMenu),
+  'm3u 文件选择必须同时声明 MIME 类型(accept),否则安卓上文件会选不中',
+);
+// 空状态不得再让用户去桌面端 —— MorePage 现在自己就能建。
+assert.ok(
+  !/可以在桌面端/.test(stripComments(more)),
+  'MorePage 空状态不得再提示去桌面端新建/导入(移动端已有入口)',
+);
+
 console.log('morePage tests passed');
