@@ -142,6 +142,13 @@ export const getUserPlaylists = async (sources = [], options = {}) => {
   return data; // { tabs: [{source, source_name, playlists:[{id,name,cover,track_count,creator,link}], error}] }
 };
 
+// 按昵称搜索平台用户,把昵称换成数字用户 ID(当前仅网易支持)。
+export const searchPlatformUsers = async (source, keyword) => {
+  const params = new URLSearchParams({ source, keyword });
+  const { data } = await client.get(`/api/v1/user_search?${params.toString()}`);
+  return Array.isArray(data?.users) ? data.users : [];
+};
+
 // 歌单分类(各源的分类标签)
 export const getPlaylistCategories = async (sources = []) => {
   const params = new URLSearchParams();

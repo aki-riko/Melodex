@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Check, Download, Music, RefreshCw, LogIn } from 'lucide-react';
+import { Check, ChevronRight, Download, Music, RefreshCw, LogIn, User } from 'lucide-react';
 import { useCollections } from '../contexts/CollectionsContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useFeedback } from '../contexts/FeedbackContext';
 import { useScopedBulkState } from '../hooks/useScopedBulkState';
-import { getUserPlaylists, coverProxyUrl } from '../services/musicdl';
+import { getUserPlaylists, searchPlatformUsers, coverProxyUrl } from '../services/musicdl';
 import {
   runServerDownloadBatch,
   SERVER_DOWNLOAD_BULK_IDLE,
@@ -23,6 +23,10 @@ const downloadTaskKey = (userId, source, playlistId) => (
 );
 
 const normalizedPlaylistName = (name) => (name || '').trim().toLocaleLowerCase();
+
+// 昵称不会包含 / ? #;带这些字符的输入按「主页链接」交给后端规范化,
+// 其余纯文字(如「伤心的律师」)按昵称搜索用户。
+const looksLikeUserLink = (value) => /^(?:https?:\/\/|www\.)/i.test(value) || /[/?#]/.test(value);
 
 const findSameNameMergeTarget = (collections, playlistName) => {
   const name = normalizedPlaylistName(playlistName);
@@ -57,8 +61,10 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
   const [importingId, setImportingId] = useState(null); // 正在导入的平台歌单 key
   const [doneIds, setDoneIds] = useState({}); // 已导入的平台歌单 key → true
   const [mergePrompt, setMergePrompt] = useState(null); // { playlist, source, target, taskKey }
-  const [uidInput, setUidInput] = useState(''); // 「查看他人歌单」输入框:用户 ID 或主页链接
+  const [uidInput, setUidInput] = useState(''); // 「查看他人歌单」输入框:用户 ID、昵称或主页链接
   const [viewing, setViewing] = useState(null); // { source, uid } | null,非空表示正在看别人的歌单
+  const [userCandidates, setUserCandidates] = useState([]); // 昵称搜索到的用户候选
+  const [searchingUser, setSearchingUser] = useState(false);
   const downloadTasks = useScopedBulkState(DL_IDLE, 'playlist-import-dl');
 
   // uid 非空 = 查看指定用户公开歌单(后端按 source 限制为网易/QQ);
@@ -75,8 +81,13 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
       return list;
     } catch (err) {
       feedback.error('加载平台歌单失败:' + (err?.response?.data?.error || err.message || '未知错误'));
-      setTabs([]);
-      setViewing(null);
+      // ★ 查看他人失败(400/网络)时**不能清空已有列表**:清空会让输入框一起消失,
+      // 用户没法纠正刚才的输入(真实事故:填了昵称 → 400 → 弹窗变成空白)。
+      // 只有「我的歌单」本身加载失败才清空。
+      if (!uid) {
+        setTabs([]);
+        setViewing(null);
+      }
       return [];
     } finally {
       setLoading(false);
@@ -88,6 +99,7 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
       setDoneIds({});
       setMergePrompt(null);
       setUidInput('');
+      setUserCandidates([]);
       load();
     }
   }, [open, load]);
@@ -100,18 +112,46 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
 
   const reload = () => load(viewing ? { uid: viewing.uid, sources: [viewing.source] } : {});
 
-  // 查看他人歌单:只查当前选中的源(网易 uid 与 QQ uin 不是同一套编号)。
+  // 看他人歌单:纯数字/主页链接直接查;其他输入按昵称搜用户
+  // (网易支持,QQ 会返回「不支持按昵称搜索」的明确提示)。
   const viewUser = async () => {
-    const uid = uidInput.trim();
-    if (offline || loading || !uid || !active) return;
+    const raw = uidInput.trim();
+    if (offline || loading || searchingUser || !raw || !active) return;
+    setMergePrompt(null);
+    setUserCandidates([]);
+    if (/^\d+$/.test(raw) || looksLikeUserLink(raw)) {
+      setDoneIds({});
+      await load({ uid: raw, sources: [active] });
+      return;
+    }
+    setSearchingUser(true);
+    try {
+      const users = await searchPlatformUsers(active, raw);
+      if (users.length === 0) {
+        feedback.info('没有找到这个昵称的用户,请换个昵称,或填数字用户 ID / 主页链接');
+        return;
+      }
+      setUserCandidates(users);
+    } catch (err) {
+      feedback.error('搜索用户失败:' + (err?.response?.data?.error || err.message || '未知错误'));
+    } finally {
+      setSearchingUser(false);
+    }
+  };
+
+  const viewCandidate = async (candidate) => {
+    if (loading || !candidate?.user_id) return;
+    setUidInput(String(candidate.user_id));
+    setUserCandidates([]);
     setDoneIds({});
     setMergePrompt(null);
-    await load({ uid, sources: [active] });
+    await load({ uid: String(candidate.user_id), sources: [active] });
   };
 
   const backToMine = () => {
     if (loading) return;
     setUidInput('');
+    setUserCandidates([]);
     setDoneIds({});
     setMergePrompt(null);
     load();
@@ -193,7 +233,7 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
       <div className="-mt-2 mb-3 flex items-start justify-between gap-2">
         <p className="type-micro text-muted-foreground">
           导入你在已登录平台创建/收藏的歌单,导入后自动把曲目下载到服务器,也可在线播放。
-          也可以填他人的用户 ID 查看并导入 TA 公开的歌单。
+          也可以填他人的用户 ID、昵称或主页链接,查看并导入 TA 公开的歌单。
         </p>
         <div className="flex flex-shrink-0 items-center gap-1">
           <button
@@ -233,18 +273,52 @@ export default function ImportPlaylistModal({ open, onClose, onNavigate }) {
             <input
               value={uidInput}
               onChange={(e) => setUidInput(e.target.value)}
-              placeholder={`查看他人的${activeTab.source_name || activeTab.source}歌单:填用户 ID 或主页链接`}
-              aria-label="查看他人歌单的用户 ID 或主页链接"
+              placeholder={`查看他人的${activeTab.source_name || activeTab.source}歌单:填昵称、用户 ID 或主页链接`}
+              aria-label="查看他人歌单的昵称、用户 ID 或主页链接"
               className="h-9 min-w-0 flex-grow rounded-control border border-border surface-control px-3 text-sm outline-none focus:border-primary"
             />
             <button
               type="submit"
-              disabled={offline || loading || !uidInput.trim()}
+              disabled={offline || loading || searchingUser || !uidInput.trim()}
               className="h-9 flex-shrink-0 rounded-control border border-primary bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-50"
             >
-              查看
+              {searchingUser ? '搜索中…' : '查看'}
             </button>
           </form>
+        )}
+
+        {userCandidates.length > 0 && (
+          <div className="mb-3 overflow-hidden rounded-md border border-border">
+            <p className="px-3 pt-2 text-xs text-muted-foreground">
+              找到 {userCandidates.length} 个用户,选择后查看 TA 的歌单:
+            </p>
+            <div className="mt-1 max-h-44 overflow-y-auto app-scroll">
+              {userCandidates.map((candidate) => (
+                <button
+                  key={candidate.user_id}
+                  type="button"
+                  onClick={() => void viewCandidate(candidate)}
+                  disabled={loading}
+                  className="flex w-full flex-shrink-0 items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-secondary disabled:opacity-50"
+                >
+                  <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-secondary">
+                    {candidate.avatar
+                      ? <img src={coverProxyUrl({ cover: candidate.avatar, source: active })}
+                          alt="" loading="lazy" className="h-full w-full object-cover"
+                          onError={(e) => { e.target.style.display = 'none'; }} />
+                      : <User size={14} className="text-muted-foreground" />}
+                  </span>
+                  <span className="min-w-0 flex-grow">
+                    <span className="block truncate text-sm text-foreground">{candidate.nickname || '未命名用户'}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      ID {candidate.user_id}{candidate.playlist_count > 0 ? ` · ${candidate.playlist_count} 个歌单` : ''}
+                    </span>
+                  </span>
+                  <ChevronRight size={16} className="flex-shrink-0 text-muted-foreground" />
+                </button>
+              ))}
+            </div>
+          </div>
         )}
 
         {viewing && (
