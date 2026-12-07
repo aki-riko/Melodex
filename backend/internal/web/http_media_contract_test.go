@@ -132,14 +132,41 @@ func TestSearchSourceAndAlbumPriorityContract(t *testing.T) {
 	}
 
 	withCredentials := []model.RemoteCollection{{ID: "kg-1", Source: "kugou"}, {ID: "kw-1", Source: "kuwo"}, {ID: "qq-1", Source: "qq"}, {ID: "qq-2", Source: "qq"}, {ID: "ne-1", Source: "netease"}}
-	prioritizeAlbumsBySource(withCredentials, []string{"netease", "qq", "kugou", "kuwo"}, map[string]string{"qq": "saved credential"})
+	prioritizeCollectionsBySource(withCredentials, []string{"netease", "qq", "kugou", "kuwo"}, map[string]string{"qq": "saved credential"})
 	if got := collectionIDs(withCredentials); !reflect.DeepEqual(got, []string{"qq-1", "qq-2", "ne-1", "kg-1", "kw-1"}) {
-		t.Fatalf("credential-prioritized albums = %v", got)
+		t.Fatalf("credential-prioritized collections = %v", got)
 	}
 	withoutCredentials := []model.RemoteCollection{{ID: "kg-1", Source: "kugou"}, {ID: "qq-1", Source: "qq"}, {ID: "ne-1", Source: "netease"}, {ID: "qq-2", Source: "qq"}}
-	prioritizeAlbumsBySource(withoutCredentials, []string{"netease", "qq", "kugou"}, nil)
+	prioritizeCollectionsBySource(withoutCredentials, []string{"netease", "qq", "kugou"}, nil)
 	if got := collectionIDs(withoutCredentials); !reflect.DeepEqual(got, []string{"ne-1", "qq-1", "qq-2", "kg-1"}) {
-		t.Fatalf("request-order albums = %v", got)
+		t.Fatalf("request-order collections = %v", got)
+	}
+
+	// 歌单与专辑共用同一套源优先排序(歌单/专辑两路都必须生效),
+	// 但歌曲搜索响应里的 playlists 字段(链接解析顺带带回的歌单)不应被重排。
+	playlistResp := jsonSearchResponse{
+		Type:    "playlist",
+		Sources: []string{"qq", "netease"},
+		Playlists: []model.RemoteCollection{
+			{ID: "ne-1", Source: "netease"},
+			{ID: "qq-1", Source: "qq"},
+		},
+	}
+	applyCollectionSourcePreference(&playlistResp)
+	if got := collectionIDs(playlistResp.Playlists); !reflect.DeepEqual(got, []string{"qq-1", "ne-1"}) {
+		t.Fatalf("playlist source preference = %v", got)
+	}
+	songResp := jsonSearchResponse{
+		Type:    "song",
+		Sources: []string{"qq", "netease"},
+		Playlists: []model.RemoteCollection{
+			{ID: "ne-1", Source: "netease"},
+			{ID: "qq-1", Source: "qq"},
+		},
+	}
+	applyCollectionSourcePreference(&songResp)
+	if got := collectionIDs(songResp.Playlists); !reflect.DeepEqual(got, []string{"ne-1", "qq-1"}) {
+		t.Fatalf("song response playlists must keep arrival order, got %v", got)
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 // TestConcurrentKeywordSearchReturnsWhenPrimarySourcesFinish 锁住 2026-09 这次提速的关键行为。
@@ -193,5 +195,128 @@ func TestConcurrentKeywordSearchStillWaitsWithinSoftDeadline(t *testing.T) {
 	}
 	if elapsed >= searchPrimarySoftDeadline {
 		t.Fatalf("耗时 %s 不该碰到软超时", elapsed)
+	}
+}
+
+// TestPlaylistKeywordSearchUsesCollectionEndpoint 锁住「找歌页重新接上歌单搜索」的后端契约。
+//
+// 2026-12 用户报「需要一个查找歌单的功能」: 后端 type=playlist 一直可用, 但前端从未调用。
+// 前端接线之前, 后端这一条链路本身必须被证明是通的 ——
+//   · type=playlist 走 /v1/collections 的 search_playlist 动作(不是 /v1/search);
+//   · 返回的每张歌单都会被回填请求源(卡片/封面/详情都靠它);
+//   · 歌曲列表保持为空(这是歌单搜索, 不该混入歌曲)。
+func TestPlaylistKeywordSearchUsesCollectionEndpoint(t *testing.T) {
+	var mu sync.Mutex
+	var gotAction, gotKeyword string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/collections" {
+			t.Errorf("unexpected provider request: %s %s", r.Method, r.URL.Path)
+			return
+		}
+		var body struct {
+			Action  string `json:"action"`
+			Keyword string `json:"keyword"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		gotAction, gotKeyword = body.Action, body.Keyword
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]any{"collections": []map[string]any{
+			{"id": "pl-1", "name": "晴天歌单", "creator": "tester", "track_count": 20, "cover": "https://example.invalid/c.jpg"},
+		}})
+	}))
+	defer server.Close()
+	t.Setenv("MUSIC_DL_PROVIDER_URL", server.URL)
+
+	result := searchKeywordAtSource("晴天", "playlist", "qq")
+
+	mu.Lock()
+	action, keyword := gotAction, gotKeyword
+	mu.Unlock()
+	if action != "search_playlist" {
+		t.Fatalf("collection action = %q, want search_playlist", action)
+	}
+	if keyword != "晴天" {
+		t.Fatalf("collection keyword = %q", keyword)
+	}
+	if len(result.songs) != 0 {
+		t.Fatalf("playlist search returned %d songs, want 0", len(result.songs))
+	}
+	if len(result.collections) != 1 {
+		t.Fatalf("collections = %d, want 1", len(result.collections))
+	}
+	collection := result.collections[0]
+	if collection.ID != "pl-1" || collection.Name != "晴天歌单" || collection.TrackCount != 20 {
+		t.Fatalf("unexpected collection: %#v", collection)
+	}
+	if collection.Source != "qq" {
+		t.Fatalf("collection source = %q, want qq", collection.Source)
+	}
+}
+
+// TestJSONPlaylistSearchReturnsPlaylists 走真实 HTTP 路由, 锁住前端实际调用的接口形状。
+//
+// 只测 searchKeywordAtSource 不够: 前端请求的是 /api/v1/search?type=playlist,
+// 中间还隔着默认源选择、响应字段名、缓存与鉴权路由。这里用伪 sidecar 直接打接口,
+// 断言 JSON 里确实是 playlists(不是 songs), 且每张歌单带上了源。
+func TestJSONPlaylistSearchReturnsPlaylists(t *testing.T) {
+	setupUserTestDB(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/collections" {
+			t.Errorf("unexpected provider request: %s %s", r.Method, r.URL.Path)
+			return
+		}
+		var body struct {
+			Source  string `json:"source"`
+			Action  string `json:"action"`
+			Keyword string `json:"keyword"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Action != "search_playlist" || body.Keyword != "qingtian" {
+			t.Errorf("collection request = %#v, want search_playlist/qingtian", body)
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]any{"collections": []map[string]any{
+			{"id": body.Source + "-pl", "name": body.Source + " 歌单", "creator": "tester", "track_count": 12},
+		}})
+	}))
+	defer server.Close()
+	t.Setenv("MUSIC_DL_PROVIDER_URL", server.URL)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	RegisterJSONAPIRoutes(router, StartOptions{DisableAuth: true})
+	// 只选两个主力源: 两者都返回即早退, 不产生后台补齐 goroutine(避免测试清理时竞态)。
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/search?q=qingtian&type=playlist&sources=qq&sources=netease&skip_warm=1", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var resp jsonSearchResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode search response: %v body=%s", err, rec.Body.String())
+	}
+	if resp.Type != "playlist" {
+		t.Fatalf("response type = %q, want playlist", resp.Type)
+	}
+	if len(resp.Songs) != 0 {
+		t.Fatalf("playlist search returned %d songs, want 0", len(resp.Songs))
+	}
+	if len(resp.Playlists) != 2 {
+		t.Fatalf("playlists = %d, want 2: %#v", len(resp.Playlists), resp.Playlists)
+	}
+	sources := map[string]bool{}
+	for _, collection := range resp.Playlists {
+		sources[collection.Source] = true
+		if collection.Name == "" || collection.ID == "" {
+			t.Fatalf("playlist missing id/name: %#v", collection)
+		}
+	}
+	if !sources["qq"] || !sources["netease"] {
+		t.Fatalf("playlist sources = %v, want qq+netease", sources)
 	}
 }

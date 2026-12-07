@@ -156,6 +156,8 @@ check('横滑卡片宽度/内边距统一走 ui/mediaCard', () => {
     'src/components/HomeRecommendations.js',
     'src/components/Download.js',
     'src/components/SearchAlbumRow.js',
+    'src/components/SearchPlaylistRow.js',
+    'src/components/SearchCollectionRow.js',
   ];
   for (const rel of users) {
     const src = readSrc(rel);

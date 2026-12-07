@@ -1185,6 +1185,36 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 - `go build ./...` + `go test ./internal/web/ ./core/` 零回归;facade 单测覆盖 认证token计算(对齐协议文档示例)/id编解码往返+特殊字符/各端点格式/曲库聚合。
 - 真机:本机起二进制 + curl 模拟 Subsonic 请求(`--noproxy '*'`,token=`printf '%s%s' pass salt | md5sum`)→ ping/getLicense/search3(真搜「周杰伦 晴天」验活返真实bitrate)/stream(ffprobe 验真MP3)/后台落盘(刮削+嵌PNG封面)/getAlbumList2(入库后可浏览)/本地id回放(发本地文件)/getCoverArt(本地嵌入图)全通;facade 默认关(无 env 返 code 0 未启用)已验。
 
+## 平台歌单查找(关键词搜索,2026-12 新增)
+
+用户在找歌页按关键词**查找全网歌单**(不是推荐流)。后端这条链路其实早就存在
+(`/api/v1/search?type=playlist` → `/v1/collections` 的 `search_playlist` 动作,
+源 = `core.GetPlaylistSourceNames()` 的网易/QQ/酷狗/酷我/咪咕五源),
+**缺的只是前端从未调用过** —— 这正是本次补的那根线。
+
+- **找歌页并发第四个请求**:`searchSongsLyricsAndAlbums` 现在同时发 `song` / `playlist` /
+  `lyric+album`;结果在歌曲区上方以「匹配到的歌单」横滑卡片展示(排在「匹配到的专辑」之前)。
+  **链接也照发** `type=playlist`:歌单链接走 `type=song` 只会被展开成曲目列表,
+  歌单对象要靠这一路带回来;歌曲链接这一路会失败,`Promise.allSettled` 兜住,不影响歌曲结果。
+- **两路合并去重**:关键词搜索 + 链接解析顺带回来的歌单,按 `source+id` 去重,
+  保留第一次出现的对象(`utils/searchCollections.mjs`,有运行期门禁)。缺 source/id 的脏数据直接丢,
+  否则就是点不动的死卡片。
+- **卡片组件收敛**:`SearchCollectionRow.js` 是歌单/专辑共用实现,
+  `SearchAlbumRow` / `SearchPlaylistRow` 只决定标题与占位图标。宽度必须走 `ui/mediaCard`,
+  两行标题必须 `line-clamp-2 + min-h-[2lh]`(否则同排卡片高低不齐)。
+- **点开详情复用** `RemoteCollectionDetail`(`kind="playlist"`),从搜索进入时返回文案是
+  「返回搜索结果」而不是「返回推荐歌单」(`backLabel` / `contextLabel`)。
+- **清搜索缓存必须带 `playlist`**:否则歌单结果继续吃 24h 缓存,用户会以为“改了没生效”。
+- **后端排序**:`applyAlbumSourcePreference` 已改名 `applyCollectionSourcePreference`,
+  歌单与专辑共用「有凭据的源优先 → 请求源顺序 → 上游名次」;歌曲响应里的 `playlists`
+  (链接解析)不参与重排。多源并发是**按到达顺序**追加的,不排序会让同一关键词两次搜索的卡片顺序抖动。
+- **门禁**:`npm run test:playlist-search`(合并逻辑运行期 + 前端接线 + 后端排序),
+  Go 侧 `TestPlaylistKeywordSearchUsesCollectionEndpoint`(伪 sidecar 验证 `search_playlist` 动作、
+  源回填、歌曲列表为空)+ `TestJSONPlaylistSearchReturnsPlaylists`(直接打 `/api/v1/search?type=playlist`
+  断言响应里是 playlists 而不是 songs)+ `TestSearchSourceAndAlbumPriorityContract`(playlist 排序/不误排 song)。
+- **验证边界**:没有真机浏览器/真实上游账号,像素观感与真实歌单数据仍需真机验收;
+  上述结论来自源码、构建产物与伪 sidecar 的请求/响应断言。
+
 ## 自建歌单 + m3u 导入(2026-06 新增)
 
 - **后端早有完整歌单 CRUD**(`collection.go`,SQLite 存 `data/settings.db` 的 collections/saved_songs 表,**非单独 favorites.db**——所有数据都在 settings.db 一个文件,迁移/备份保住它即可)。路由 `/music/collections`:GET 列 / POST 建 / PUT 改 / DELETE 删 / GET·POST·DELETE `/:id/songs` 看·加·移歌。前端 `services/collections.js` 封装。

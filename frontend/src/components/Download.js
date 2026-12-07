@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import SongRow, { SongListHeader } from './SongRow';
 import SearchAlbumRow from './SearchAlbumRow';
+import SearchPlaylistRow from './SearchPlaylistRow';
 import { usePlayer } from '../contexts/PlayerContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useFeedback } from '../contexts/FeedbackContext';
@@ -40,6 +41,7 @@ import { useCachedRefresh } from '../hooks/useCachedRefresh';
 import { createPendingSourcesPoller } from '../hooks/pendingSourcesPoll';
 import { useBulkActions } from '../hooks/useBulkActions';
 import { songIdentityKey } from '../utils/songIdentity';
+import { mergeCollections } from '../utils/searchCollections.mjs';
 import { sourceLabel } from '../utils/sourceLabels';
 import Button from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -212,6 +214,10 @@ const searchSongsLyricsAndAlbums = async (keyword) => {
   const isLink = SEARCH_LINK_RE.test(query);
   const requests = [
     ['song', searchMusic(query, { type: 'song', skipWarm: true })],
+    // 歌单搜索(后端 type=playlist,五个源)。**链接也照发**:
+    //   歌单链接走 type=song 只会被展开成曲目列表,歌单对象要靠这一路带回来;
+    //   歌曲链接这一路会失败,但 Promise.allSettled 会兜住,不影响歌曲结果。
+    ['playlist', searchMusic(query, { type: 'playlist', skipWarm: true })],
     ...(isLink ? [] : [
       ['lyric', searchMusic(query, { type: 'lyric', skipWarm: true })],
       ['album', searchMusic(query, { type: 'album', skipWarm: true })],
@@ -225,17 +231,20 @@ const searchSongsLyricsAndAlbums = async (keyword) => {
   const songData = dataFor('song');
   const lyricData = dataFor('lyric');
   const albumData = dataFor('album');
+  const playlistData = dataFor('playlist');
   const failures = results
     .filter((result) => result.status === 'rejected')
     .map((result) => result.reason?.message || String(result.reason));
 
-  if (!songData && !lyricData && !albumData) {
+  if (!songData && !lyricData && !albumData && !playlistData) {
     throw new Error(failures[0] || '搜索失败');
   }
 
   const songs = mergeSearchSongs(query, songData?.songs || [], lyricData?.songs || []).slice(0, COMBINED_SEARCH_RESULT_LIMIT);
   const albums = albumData?.playlists || [];
-  const hasResults = songs.length > 0 || albums.length > 0;
+  // 歌单两路合并:关键词搜索 + 链接解析顺带回来的那张(type=song 的 playlists 通常为空)。
+  const playlists = mergeCollections(playlistData?.playlists, songData?.playlists);
+  const hasResults = songs.length > 0 || albums.length > 0 || playlists.length > 0;
 
   // 歌曲链路的失败必须单独记账,不能被专辑的成功掩盖。
   // 专辑只查 5 个较快的源、歌曲要查 7 个;两条链路快慢差一个量级,
@@ -246,17 +255,22 @@ const searchSongsLyricsAndAlbums = async (keyword) => {
     || (songRequestsFailed ? (failures[0] || '歌曲搜索失败') : '');
 
   return {
-    ...(songData || lyricData || albumData || {}),
+    ...(songData || lyricData || albumData || playlistData || {}),
     type: 'combined',
     keyword: query,
     songs,
     albums,
-    playlists: songData?.playlists || [],
-    cached: !!(songData?.cached || lyricData?.cached || albumData?.cached),
-    refreshing: !!(songData?.refreshing || lyricData?.refreshing || albumData?.refreshing),
-    cached_at: songData?.cached_at || lyricData?.cached_at || albumData?.cached_at,
-    pending_sources: [...new Set([...(songData?.pending_sources || []), ...(lyricData?.pending_sources || [])])],
-    error: hasResults ? '' : (songData?.error || lyricData?.error || albumData?.error || failures[0] || ''),
+    playlists,
+    cached: !!(songData?.cached || lyricData?.cached || albumData?.cached || playlistData?.cached),
+    refreshing: !!(songData?.refreshing || lyricData?.refreshing || albumData?.refreshing || playlistData?.refreshing),
+    cached_at: songData?.cached_at || lyricData?.cached_at || albumData?.cached_at || playlistData?.cached_at,
+    pending_sources: [...new Set([
+      ...(songData?.pending_sources || []),
+      ...(lyricData?.pending_sources || []),
+      ...(albumData?.pending_sources || []),
+      ...(playlistData?.pending_sources || []),
+    ])],
+    error: hasResults ? '' : (songData?.error || lyricData?.error || albumData?.error || playlistData?.error || failures[0] || ''),
     songsError: songs.length === 0 ? songsError : '',
   };
 };
@@ -408,12 +422,13 @@ const DiscoverPane = ({ state, onOpen, onRetry }) => {
 // ===== 远端歌单/专辑详情 =====
 const RemoteCollectionDetail = ({
   meta, kind = 'playlist', state, onBack, onPlay, onTogglePlayback, onShowLyric, isPlaying, isPaused,
+  backLabel, contextLabel,
 }) => {
   const songs = state.data?.songs || [];
   const { user, offline } = useAuth();
   const userId = user?.id || 0;
   const isAlbum = kind === 'album';
-  const contentLabel = isAlbum ? '专辑' : '推荐歌单';
+  const contentLabel = contextLabel || (isAlbum ? '专辑' : '推荐歌单');
   const taskKey = `user:${userId}:${kind}:${meta.source}:${meta.id}`;
   const {
     bulkDownload, bulkCache, handleDownloadAll, handleCacheAll, handleCopyToMine, hasAnyState,
@@ -434,7 +449,7 @@ const RemoteCollectionDetail = ({
   return (
     <div>
       <Button variant="ghost" size="sm" onClick={onBack} className="mb-4 -ml-2">
-        ← {isAlbum ? '返回搜索结果' : '返回推荐歌单'}
+        ← {backLabel || (isAlbum ? '返回搜索结果' : '返回推荐歌单')}
       </Button>
 
       <DetailHeader
@@ -551,11 +566,12 @@ const RemoteCollectionDetail = ({
 // ===== 搜索面板 =====
 const SearchPane = ({
   keyword, setKeyword, onSubmit, runSearch, onClearSearchCache, query, state,
-  onOpenAlbum, onPlay, onTogglePlayback, onShowLyric, isPlaying, isPaused,
+  onOpenAlbum, onOpenPlaylist, onPlay, onTogglePlayback, onShowLyric, isPlaying, isPaused,
 }) => {
   const allSongs = state.data?.songs || [];
   const pendingSources = state.data?.pending_sources || [];
   const albums = state.data?.albums || [];
+  const playlists = state.data?.playlists || [];
   const feedback = useFeedback();
   const [autoPlayQuery, setAutoPlayQuery] = useState('');
   // ===== 搜索框补全(与顶部全局搜索栏同一套实现) =====
@@ -828,9 +844,13 @@ const SearchPane = ({
       return { tone: 'error', text: state.data.error };
     }
     if (hasCurrentSearchResult && songs.length === 0 && state.data?.songsError) {
+      const sideResults = [
+        playlists.length ? `${playlists.length} 张歌单` : '',
+        albums.length ? `${albums.length} 张专辑` : '',
+      ].filter(Boolean).join('、');
       return {
         tone: 'error',
-        text: `歌曲搜索失败:${state.data.songsError}${albums.length ? `(专辑仍有 ${albums.length} 张，见下方)` : ''}`,
+        text: `歌曲搜索失败:${state.data.songsError}${sideResults ? `(${sideResults}仍有结果，见下方)` : ''}`,
       };
     }
     return null;
@@ -840,6 +860,7 @@ const SearchPane = ({
     if (state.isLoading) return { loading: true, text: `正在搜索「${query}」…` };
     if (hasCurrentSearchResult) {
       const parts = [];
+      if (playlists.length) parts.push(`${playlists.length} 张歌单`);
       if (albums.length) parts.push(`${albums.length} 张专辑`);
       parts.push(`${songs.length} 首歌曲`);
       return { text: `找到 ${parts.join(' · ')}。点单首「验」可测真实音质。` };
@@ -979,6 +1000,12 @@ const SearchPane = ({
         <StatusLine tone="neutral" className="mb-3">
           还有 {pendingSources.length} 个源在后台补齐({pendingSources.map(sourceLabel).join('、')}),结果会自动刷新
         </StatusLine>
+      )}
+
+      {playlists.length > 0 && (
+        <div className="mb-5">
+          <SearchPlaylistRow playlists={playlists} onOpen={onOpenPlaylist} ScrollRow={ScrollRow} />
+        </div>
       )}
 
       {albums.length > 0 && (
@@ -1181,7 +1208,7 @@ const Download = ({ downloadRequest }) => {
   const handleClearSearchCache = useCallback(async (kw) => {
     const k = (kw || query || '').trim();
     if (!k) return;
-    const types = SEARCH_LINK_RE.test(k) ? ['song'] : ['song', 'lyric', 'album'];
+    const types = SEARCH_LINK_RE.test(k) ? ['song'] : ['song', 'lyric', 'album', 'playlist'];
     // 当前这次查询的完整 key（含 nonce）。清缓存必须同时清掉"带 nonce 的这一条"，
     // 否则 invalidate 打不到真正在用的那个 key，界面会继续显示旧结果。
     const currentKey = searchQueryKey(query, searchNonce);
@@ -1226,7 +1253,7 @@ const Download = ({ downloadRequest }) => {
         />
       </div>
 
-      {tab === 'search' && !openAlbum && (
+      {tab === 'search' && !openAlbum && !openPlaylist && (
         <SearchPane
           keyword={keyword}
           setKeyword={setKeyword}
@@ -1236,6 +1263,7 @@ const Download = ({ downloadRequest }) => {
           query={query}
           state={search}
           onOpenAlbum={setOpenAlbum}
+          onOpenPlaylist={setOpenPlaylist}
           onPlay={handlePlay}
           onTogglePlayback={togglePlay}
           onShowLyric={handleShowLyric}
@@ -1250,6 +1278,22 @@ const Download = ({ downloadRequest }) => {
           kind="album"
           state={albumDetail}
           onBack={() => setOpenAlbum(null)}
+          onPlay={handlePlay}
+          onTogglePlayback={togglePlay}
+          onShowLyric={handleShowLyric}
+          isPlaying={isPlaying}
+          isPaused={isPaused}
+        />
+      )}
+
+      {tab === 'search' && openPlaylist && (
+        <RemoteCollectionDetail
+          meta={openPlaylist}
+          kind="playlist"
+          state={playlistDetail}
+          onBack={() => setOpenPlaylist(null)}
+          backLabel="返回搜索结果"
+          contextLabel="歌单"
           onPlay={handlePlay}
           onTogglePlayback={togglePlay}
           onShowLyric={handleShowLyric}

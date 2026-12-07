@@ -45,6 +45,7 @@
     "test:quality": "node scripts/quality.test.mjs",
     "test:lyric-dedupe": "node scripts/lyricDedupe.test.mjs",
     "test:search-suggest": "node scripts/searchSuggestions.test.mjs",
+    "test:playlist-search": "node scripts/searchPlaylist.test.mjs",
     "test:pending-sources": "node scripts/pendingSourcesPoll.test.mjs",
     "test:source-labels": "node scripts/sourceLabels.test.mjs",
     "test:original-badge": "node scripts/originalSongBadge.test.mjs",

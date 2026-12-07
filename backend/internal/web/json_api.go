@@ -262,10 +262,10 @@ func jsonSearchHandler(c *gin.Context) {
 				Refreshing: !entry.Fresh || entry.Refreshing,
 				CachedAt:   &entry.CreatedAt,
 			}
-			applyAlbumSourcePreference(&cached)
+			applyCollectionSourcePreference(&cached)
 			// 会员偏好**不能写进缓存**:缓存全局共享、有效期 24h,而用户随时会扫码登录/退出。
 			// 每次响应按"当前"凭据重排一次,才符合"我现在有会员,所以这些排前面"的直觉。
-			// 与 applyAlbumSourcePreference 完全同一个理由。
+			// 与 applyCollectionSourcePreference 完全同一个理由。
 			applySongPlayabilityPreference(&cached)
 			recordSearchHistory(currentUserID(c), keyword, cached.Type)
 			if !entry.Fresh {
@@ -486,7 +486,7 @@ func buildKeywordSearchResponseWithBudget(
 	if isTrackSearchType(resp.Type) && exactArtist != "" && len(resp.Songs) > 0 {
 		resp.Songs = filterSongsByExactArtist(resp.Songs, exactArtist)
 	}
-	applyAlbumSourcePreference(&resp)
+	applyCollectionSourcePreference(&resp)
 	return resp
 }
 
@@ -532,19 +532,23 @@ func completeSearchCacheAsync(cacheKey, keyword, searchType, exactArtist string,
 	}()
 }
 
-// applyAlbumSourcePreference 让已保存平台凭据的专辑优先展示。
+// applyCollectionSourcePreference 让已保存平台凭据的歌单/专辑优先展示。
 // 搜索缓存全局共享且有效期较长，因此每次响应（包括缓存命中）都按当前凭据重新排序；
 // 同一凭据分组内按请求源顺序排列，同一来源内部保留上游原始名次。
-func applyAlbumSourcePreference(resp *jsonSearchResponse) {
-	if resp == nil || resp.Type != "album" || len(resp.Playlists) < 2 {
+//
+// 歌单与专辑共用同一套排序：多源并发返回是**按到达顺序**追加的，若不重排，
+// 同一关键词两次搜索的卡片顺序会随网络抖动变化；带凭据的源优先也符合
+// "我登录了 QQ，就先看 QQ 的歌单"的直觉。
+func applyCollectionSourcePreference(resp *jsonSearchResponse) {
+	if resp == nil || (resp.Type != "album" && resp.Type != "playlist") || len(resp.Playlists) < 2 {
 		return
 	}
-	prioritizeAlbumsBySource(resp.Playlists, resp.Sources, core.CM.GetAll())
+	prioritizeCollectionsBySource(resp.Playlists, resp.Sources, core.CM.GetAll())
 }
 
 // applySongPlayabilityPreference 按**当前**平台凭据给歌曲结果排会员偏好。
 //
-// 与 applyAlbumSourcePreference 同一个理由:搜索缓存全局共享且有效期长(24h),
+// 与 applyCollectionSourcePreference 同一个理由:搜索缓存全局共享且有效期长(24h),
 // 但用户随时会扫码登录/退出会员。因此缓存里存的是"纯相关性顺序",
 // 每次响应（含缓存命中）都按当下的凭据重新排一遍。
 //
@@ -560,8 +564,8 @@ func applySongPlayabilityPreference(resp *jsonSearchResponse) {
 	sortSongsByPlayabilityThenRelevance(resp.Songs, keyword, core.CM.GetAll())
 }
 
-func prioritizeAlbumsBySource(albums []model.RemoteCollection, sources []string, cookies map[string]string) {
-	if len(albums) < 2 {
+func prioritizeCollectionsBySource(collections []model.RemoteCollection, sources []string, cookies map[string]string) {
+	if len(collections) < 2 {
 		return
 	}
 
@@ -573,9 +577,9 @@ func prioritizeAlbumsBySource(albums []model.RemoteCollection, sources []string,
 	}
 	unknownSourceRank := len(sources)
 
-	sort.SliceStable(albums, func(i, j int) bool {
-		leftSource := strings.TrimSpace(albums[i].Source)
-		rightSource := strings.TrimSpace(albums[j].Source)
+	sort.SliceStable(collections, func(i, j int) bool {
+		leftSource := strings.TrimSpace(collections[i].Source)
+		rightSource := strings.TrimSpace(collections[j].Source)
 		leftCredentialed := strings.TrimSpace(cookies[leftSource]) != ""
 		rightCredentialed := strings.TrimSpace(cookies[rightSource]) != ""
 		if leftCredentialed != rightCredentialed {
