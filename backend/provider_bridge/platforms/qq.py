@@ -116,6 +116,15 @@ class QQCollections:
         payload = self.http.get(LEGACY_URL + "/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg?" + query, headers=HEADERS)
         return self._playlists(at(payload, "data", "list"))
 
+    def search_user(self, keyword: str, **_):
+        """QQ 音乐没有公开的用户搜索接口。
+
+        2026-12 实测: musicu `SearchCgiService` 各 search_type 的 `body.user.list`
+        恒为空(连「周杰伦」「林俊杰」都查不到), 也没有可用的老 soso 用户搜索接口。
+        因此只能让用户填数字 uin 或 QQ 音乐个人主页链接。
+        """
+        raise ValueError("QQ 音乐不支持按昵称搜索用户,请填写数字 uin 或用户主页链接")
+
     def user_playlists(self, page: int = 1, limit: int = 50, user_id: str = "", **_):
         """查看指定用户(或当前登录账号)创建的歌单。
 

@@ -26,6 +26,7 @@ var parsePlaylistFuncProvider = core.GetParsePlaylistFunc
 var parseAlbumFuncProvider = core.GetParseAlbumFunc
 var userPlaylistsFuncProvider = core.GetUserPlaylistsFunc
 var userProfilePlaylistsFuncProvider = core.GetUserProfilePlaylistsFunc
+var userSearchFuncProvider = core.GetUserSearchFunc
 var userPlaylistSourceNamesGetter = core.GetUserPlaylistSourceNames
 
 type Collection struct {

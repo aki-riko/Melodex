@@ -13,6 +13,7 @@ package web
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/aki-riko/Melodex/backend/core"
 	"github.com/aki-riko/Melodex/backend/internal/provider/model"
@@ -104,6 +105,36 @@ func jsonUserPlaylistsHandler(c *gin.Context) {
 		return fn(1, 50)
 	})}
 	c.JSON(http.StatusOK, out)
+}
+
+// jsonUserSearchHandler 按昵称搜索平台用户。
+//
+// 用户输入的是昵称(如「伤心的律师」)而不是数字 ID 时,先在这里换成候选用户,
+// 前端选中候选后再用 user_playlists?uid=<数字 ID> 拉歌单。2026-12 真实探测:
+// 网易 web 搜索 type=1002 按昵称精确命中;QQ 音乐没有公开用户搜索,返回 400
+// 让用户改填数字 uin 或主页链接。
+func jsonUserSearchHandler(c *gin.Context) {
+	keyword := strings.TrimSpace(c.Query("keyword"))
+	if keyword == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少参数 keyword"})
+		return
+	}
+	source := strings.TrimSpace(c.Query("source"))
+	fn := userSearchFuncProvider(source)
+	if fn == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "该平台不支持按昵称搜索用户,请填数字用户 ID 或主页链接"})
+		return
+	}
+	users, err := fn(keyword)
+	if err != nil {
+		// sidecar/上游错误可能带内部地址与栈信息,只进日志;客户端拿固定文案。
+		respondInternalError(c, "搜索用户失败,请稍后重试", err)
+		return
+	}
+	if users == nil {
+		users = []model.RemoteUser{}
+	}
+	c.JSON(http.StatusOK, gin.H{"users": users})
 }
 
 // jsonPlaylistCategoriesHandler 歌单分类列表(走缓存)。

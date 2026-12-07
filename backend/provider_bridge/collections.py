@@ -47,6 +47,8 @@ def collection(payload: dict[str, Any], *, session=None) -> dict[str, Any]:
         return {"categories": client.categories()}
     if action == "category":
         return {"collections": client.category(payload.get("category_id"), payload.get("page"), payload.get("limit"))}
+    if action == "search_user":
+        return {"users": client.search_user(str(payload.get("keyword") or ""))}
     if action == "user_playlists":
         return {"collections": client.user_playlists(
             page=payload.get("page"),

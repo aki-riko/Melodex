@@ -180,6 +180,78 @@ func TestUserPlaylistsRouteRejectsInvalidUID(t *testing.T) {
 	}
 }
 
+// TestUserSearchRouteReturnsCandidates 验证按昵称搜用户会走对应 provider,
+// 并把候选(数字 user_id + 昵称)原样返回给前端。
+func TestUserSearchRouteReturnsCandidates(t *testing.T) {
+	setupUserTestDB(t)
+	orig := userSearchFuncProvider
+	t.Cleanup(func() { userSearchFuncProvider = orig })
+
+	var calls []string
+	userSearchFuncProvider = func(source string) core.UserSearchFunc {
+		return func(keyword string) ([]model.RemoteUser, error) {
+			calls = append(calls, source+"|"+keyword)
+			return []model.RemoteUser{
+				{UserID: "470170473", Nickname: "伤心的律师", Avatar: "http://avatar", PlaylistCount: 25},
+			}, nil
+		}
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	RegisterJSONAPIRoutes(r, StartOptions{DisableAuth: true})
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/user_search?source=netease&keyword="+url.QueryEscape("伤心的律师"),
+		nil,
+	)
+	req.Header.Set("Accept", "application/json")
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d, want 200, body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Users []model.RemoteUser `json:"users"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("unmarshal: %v, body=%s", err, rec.Body.String())
+	}
+	if len(body.Users) != 1 || body.Users[0].UserID != "470170473" || body.Users[0].Nickname != "伤心的律师" {
+		t.Fatalf("users=%+v, want one 470170473/伤心的律师", body.Users)
+	}
+	if len(calls) != 1 || calls[0] != "netease|伤心的律师" {
+		t.Fatalf("provider calls=%v, want [netease|伤心的律师]", calls)
+	}
+}
+
+// TestUserSearchRouteRejectsUnsupportedSource 验证 QQ(没有公开用户搜索)返回
+// 可读的 400,而不是让前端一直转圈或落一个空列表。
+func TestUserSearchRouteRejectsUnsupportedSource(t *testing.T) {
+	setupUserTestDB(t)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	RegisterJSONAPIRoutes(r, StartOptions{DisableAuth: true})
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/user_search?source=qq&keyword=test", nil)
+	req.Header.Set("Accept", "application/json")
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d, want 400, body=%s", rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("unmarshal: %v, body=%s", err, rec.Body.String())
+	}
+	if body["error"] == "" {
+		t.Fatalf("400 必须带可读 error, body=%s", rec.Body.String())
+	}
+}
+
 // TestUserPlaylistsRouteRequiresLogin 验证非桌面模式下匿名访问被 401 拦截。
 func TestUserPlaylistsRouteRequiresLogin(t *testing.T) {
 	setupUserTestDB(t)

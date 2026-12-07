@@ -60,6 +60,8 @@ func RegisterJSONAPIRoutes(r *gin.Engine, opts StartOptions) {
 	userSecure.GET("/album", jsonAlbumDetailHandler)
 	userSecure.GET("/recommend", jsonRecommendHandler)
 	userSecure.GET("/user_playlists", jsonUserPlaylistsHandler)
+	// 按昵称搜平台用户,用于把昵称换成数字用户 ID(仅网易有公开用户搜索)。
+	userSecure.GET("/user_search", jsonUserSearchHandler)
 	userSecure.GET("/playlist_categories", jsonPlaylistCategoriesHandler)
 	userSecure.GET("/category_playlists", jsonCategoryPlaylistsHandler)
 	userSecure.GET("/qr_login/sources", jsonQRLoginSourcesHandler)

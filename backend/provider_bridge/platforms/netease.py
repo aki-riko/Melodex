@@ -204,6 +204,31 @@ class NeteaseCollections:
             BASE_URL + "/api/playlist/list?" + query, headers=self._headers()
         ).get("playlists"))
 
+    def search_user(self, keyword: str, **_):
+        """按昵称搜索用户, 把昵称换成数字 uid。
+
+        2026-12 真实探测: `POST /api/search/get/web type=1002` 搜「伤心的律师」
+        精确命中 `userId=470170473`(nickname/avatarUrl/playlistCount 齐全),
+        匿名 + 设备 cookie 即可, 不需要登录。前端拿到候选后再按 uid 拉歌单。
+        """
+        keyword = string(keyword)
+        if not keyword:
+            return []
+        payload = self._search(keyword, 1002)
+        users = []
+        for raw_value in list_value(at(payload, "result", "userprofiles")):
+            raw = object_value(raw_value)
+            user_id = string(raw.get("userId"))
+            if not user_id:
+                continue
+            users.append({
+                "user_id": user_id,
+                "nickname": string(raw.get("nickname")),
+                "avatar": string(raw.get("avatarUrl")),
+                "playlist_count": integer(raw.get("playlistCount")),
+            })
+        return users
+
     def user_playlists(self, page: int = 1, limit: int = 50, user_id: str = "", **_):
         """查看指定用户(或当前登录账号)的歌单。
 

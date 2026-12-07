@@ -24,6 +24,13 @@ type UserPlaylistsFunc func(page, limit int) ([]model.RemoteCollection, error)
 // 定位"我是谁",一个靠显式 uid 定位"看谁";合一容易在调用处传错。
 type UserProfilePlaylistsFunc func(userID string, page, limit int) ([]model.RemoteCollection, error)
 
+// UserSearchFunc 按昵称搜索平台用户,用于把昵称换成数字用户 ID。
+//
+// 2026-12 实测: 网易 /api/search/get/web type=1002 按昵称能精确命中
+// (「伤心的律师」→ userId=470170473); QQ 音乐没有公开用户搜索接口, 不在
+// userSearchSourceNames 里 —— 返回 nil 表示该源只能填数字 uin。
+type UserSearchFunc func(keyword string) ([]model.RemoteUser, error)
+
 var (
 	allProviderNames        = []string{"netease", "qq", "kugou", "kuwo", "migu", "fivesing", "jamendo", "joox", "qianqian", "soda", "bilibili", "apple"}
 	collectionProviderNames = []string{"netease", "qq", "kugou", "kuwo", "migu"}
@@ -40,6 +47,9 @@ var (
 	// 2026-10-25 生产实测可稳定返回 20 张。推荐内容本来就偏少,补回来。
 	recommendProviderNames = []string{"netease", "qq", "kugou", "kuwo", "migu"}
 	userLibrarySourceNames = []string{"netease", "qq"}
+	// userSearchSourceNames:能按昵称搜索用户的源。QQ 音乐没有公开的用户搜索
+	// (musicu 各 search_type 的 body.user.list 恒为空, 2026-12 实测), 不放进来。
+	userSearchSourceNames = []string{"netease"}
 	// cookieSourceNames 是设置页会为它渲染一张登录卡的源。
 	//
 	// 2026-11 去掉 qq_wx:它全程只是 qq 的别名(canonicalCookieSource 把
@@ -250,6 +260,21 @@ func GetUserProfilePlaylistsFunc(source string) UserProfilePlaylistsFunc {
 		return response.Collections, err
 	}
 }
+
+func GetUserSearchFunc(source string) UserSearchFunc {
+	source = strings.TrimSpace(source)
+	if !slices.Contains(userSearchSourceNames, source) {
+		return nil
+	}
+	return func(keyword string) ([]model.RemoteUser, error) {
+		response, err := providerCollections(source, bridge.CollectionRequest{
+			Action: "search_user", Keyword: strings.TrimSpace(keyword),
+		})
+		return response.Users, err
+	}
+}
+
+func GetUserSearchSourceNames() []string { return slices.Clone(userSearchSourceNames) }
 
 func GetUserPlaylistSourceNames() []string { return slices.Clone(userLibrarySourceNames) }
 func GetRecommendSourceNames() []string    { return slices.Clone(recommendProviderNames) }

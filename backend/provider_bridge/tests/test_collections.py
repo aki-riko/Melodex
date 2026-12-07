@@ -312,6 +312,47 @@ class UserPlaylistsByUserIDTests(unittest.TestCase):
             )
 
 
+class UserSearchTests(unittest.TestCase):
+    """按昵称搜索用户(2026-12 新增)。
+
+    真实事故: 用户在家导入弹窗填了昵称「伤心的律师」, 而接口只收数字 uid,
+    后端 400 且前端把列表清空 —— 用户既没导成, 也没法纠正输入。
+    网易 web 搜索 type=1002 实测能按昵称精确命中(userId=470170473)。
+    QQ 音乐没有公开用户搜索(musicu body.user.list 恒为空)。
+    """
+
+    def test_netease_search_user_maps_candidates(self):
+        session = FakeSession([
+            ("https://music.163.com/api/search/get/web", {
+                "code": 200,
+                "result": {"userprofiles": [{
+                    "userId": 470170473, "nickname": "伤心的律师",
+                    "avatarUrl": "http://p4.music.126.net/avatar.jpg",
+                    "playlistCount": 25,
+                }]},
+            }),
+        ])
+        result = collection(
+            {"source": "netease", "action": "search_user", "keyword": "伤心的律师"},
+            session=session,
+        )
+        users = result["users"]
+        self.assertEqual(len(users), 1)
+        self.assertEqual(users[0]["user_id"], "470170473")
+        self.assertEqual(users[0]["nickname"], "伤心的律师")
+        self.assertEqual(users[0]["playlist_count"], 25)
+        self.assertEqual(users[0]["avatar"], "http://p4.music.126.net/avatar.jpg")
+        # 搜索用户与搜索歌单共用同一个 web 搜索接口, 但 type 必须是 1002。
+        self.assertEqual(session.calls[0][2]["data"].get("type"), 1002)
+
+    def test_qq_search_user_is_rejected_with_guidance(self):
+        with self.assertRaisesRegex(ValueError, "不支持按昵称搜索"):
+            collection(
+                {"source": "qq", "action": "search_user", "keyword": "伤心的律师"},
+                session=FakeSession([]),
+            )
+
+
 class NeteaseCollectionDetailTests(unittest.TestCase):
     """网易专辑/歌单详情的真实响应形状(2026-12 实测)。
 

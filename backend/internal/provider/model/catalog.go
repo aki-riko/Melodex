@@ -45,3 +45,15 @@ type RemoteCategory struct {
 	Name   string            `json:"name"`
 	Group  string            `json:"group"`
 }
+
+// RemoteUser 是平台上的一个用户, 只用于「按昵称找到用户 ID」。
+//
+// 2026-12 真实探测: 网易 web 搜索 type=1002 能按昵称命中用户
+// (「伤心的律师」→ userId=470170473); QQ 音乐没有公开的用户搜索
+// (musicu 各 search_type 的 body.user.list 恒为空), 只能填数字 uin。
+type RemoteUser struct {
+	UserID        string `json:"user_id"`
+	Nickname      string `json:"nickname"`
+	Avatar        string `json:"avatar"`
+	PlaylistCount int    `json:"playlist_count"`
+}

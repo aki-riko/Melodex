@@ -82,7 +82,9 @@ type CollectionResponse struct {
 	Songs       []model.Track            `json:"songs,omitempty"`
 	Categories  []model.RemoteCategory   `json:"categories,omitempty"`
 	Collection  *model.RemoteCollection  `json:"collection,omitempty"`
-	Error       string                   `json:"error,omitempty"`
+	// Users 只在 action=search_user 时有值:按昵称搜索到的平台用户候选。
+	Users []model.RemoteUser `json:"users,omitempty"`
+	Error string             `json:"error,omitempty"`
 }
 
 type AccountVerifyRequest struct {
