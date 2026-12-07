@@ -233,3 +233,94 @@ class CollectionSidecarTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NeteaseCollectionDetailTests(unittest.TestCase):
+    """网易专辑/歌单详情的真实响应形状(2026-12 实测)。
+
+    两条都是会让用户看到"空歌单/专辑缺歌"的真实缺陷:
+      · 专辑歌曲在 `album.songs`, 顶层 `songs` 恒为空(实测 /api/album/2866725:
+        顶层 0 首, album.songs 14 首) —— 读顶层会让专辑详情永远为空;
+      · /api/v6/playlist/detail 只回前 10 首(trackCount=40, tracks=10, trackIds=40),
+        其余要按 trackIds 打 /api/song/detail 补齐 —— 只读 tracks 会让歌单缺 3/4。
+    """
+
+    def test_album_reads_songs_from_album_payload(self):
+        session = FakeSession([
+            ("https://music.163.com/api/album/2866725", {
+                "code": 200,
+                "album": {
+                    "id": 2866725, "name": "When I Drifted I Heard a Faint Melody", "size": 2,
+                    "songs": [
+                        {
+                            "id": 28748583, "name": "As I Awoke", "duration": 97485,
+                            "artists": [{"name": "Aural Method"}],
+                            "album": {"id": 2866725, "name": "When I Drifted I Heard a Faint Melody",
+                                      "picUrl": "https://p1.music.126.net/cover.jpg"},
+                        },
+                        {
+                            "id": 28748584, "name": "Second Track", "duration": 60000,
+                            "artists": [{"name": "Aural Method"}],
+                            "album": {"id": 2866725, "name": "When I Drifted I Heard a Faint Melody"},
+                        },
+                    ],
+                },
+            })
+        ])
+        result = collection({"source": "netease", "action": "album", "id": "2866725"}, session=session)
+        self.assertEqual([song["id"] for song in result["songs"]], ["28748583", "28748584"])
+        self.assertEqual(result["songs"][0]["duration"], 97)
+        self.assertEqual(result["songs"][0]["artist"], "Aural Method")
+        self.assertEqual(result["songs"][0]["cover"], "https://p1.music.126.net/cover.jpg")
+
+    def test_playlist_fills_missing_tracks_from_track_ids(self):
+        session = FakeSession([
+            ("https://music.163.com/api/v6/playlist/detail", {
+                "code": 200,
+                "playlist": {
+                    "id": 7, "name": "歌单", "trackCount": 3,
+                    "tracks": [{
+                        "id": 11, "name": "第一首", "dt": 100000,
+                        "ar": [{"name": "甲"}], "al": {"id": 1, "name": "专辑一"},
+                    }],
+                    "trackIds": [{"id": 11}, {"id": 22}, {"id": 33}],
+                },
+            }),
+            ("https://music.163.com/api/song/detail", {
+                "code": 200,
+                "songs": [
+                    {
+                        "id": 22, "name": "第二首", "duration": 200000,
+                        "artists": [{"name": "乙"}],
+                        "album": {"id": 2, "name": "专辑二", "picUrl": "https://cover/2.jpg"},
+                    },
+                    {
+                        "id": 33, "name": "第三首", "duration": 300000,
+                        "artists": [{"name": "丙"}],
+                        "album": {"id": 3, "name": "专辑三"},
+                    },
+                ],
+            }),
+        ])
+        result = collection({"source": "netease", "action": "playlist", "id": "7"}, session=session)
+        self.assertEqual([song["id"] for song in result["songs"]], ["11", "22", "33"])
+        self.assertEqual(result["songs"][1]["name"], "第二首")
+        self.assertEqual(result["songs"][2]["artist"], "丙")
+        detail_calls = [call for call in session.calls if "song/detail" in call[1]]
+        self.assertEqual(len(detail_calls), 1, "缺失曲目必须批量补一次, 不能逐首请求")
+        self.assertIn("[22, 33]", detail_calls[0][1])
+
+    def test_playlist_skips_detail_request_when_tracks_complete(self):
+        session = FakeSession([
+            ("https://music.163.com/api/v6/playlist/detail", {
+                "code": 200,
+                "playlist": {
+                    "id": 8, "name": "完整歌单", "trackCount": 1,
+                    "tracks": [{"id": 11, "name": "唯一一首", "dt": 1000}],
+                    "trackIds": [{"id": 11}],
+                },
+            }),
+        ])
+        result = collection({"source": "netease", "action": "playlist", "id": "8"}, session=session)
+        self.assertEqual([song["id"] for song in result["songs"]], ["11"])
+        self.assertEqual([call for call in session.calls if "song/detail" in call[1]], [])

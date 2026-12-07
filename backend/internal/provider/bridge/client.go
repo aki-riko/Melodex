@@ -221,6 +221,48 @@ func (c *Client) SearchWithRefresh(ctx context.Context, request SearchRequest) (
 	}, nil
 }
 
+// ResolveRequest 是一次**按歌曲 ID 直接取址**(不经过搜索)。
+//
+// 只有支持"已知 id 即可取播放地址"的源可用(当前 qq / netease)。歌单、专辑里的
+// 歌本来就知道 ID, 再拿「歌名 歌手」搜一遍既慢, 批量下载时又会把上游打成限流
+// (QQ code=2001 / 网易 405), 表现为部分歌下载失败。
+type ResolveRequest struct {
+	Source string `json:"source"`
+	ID     string `json:"id"`
+	Cookie string `json:"cookie,omitempty"`
+}
+
+// ResolveResponse 是按 ID 取址的结果。
+//
+// URL 为空表示这条路径没拿到地址(付费曲匿名、上游抖动等), 调用方**必须**回退到
+// 原有的搜索取址, 不能直接判这首歌不可播。
+type ResolveResponse struct {
+	URL      string `json:"url"`
+	Ext      string `json:"ext,omitempty"`
+	PlayAuth string `json:"play_auth,omitempty"`
+	// RefreshedCookie 同 SearchResult.RefreshedCookie: QQ 的 musickey 到期时
+	// sidecar 会自动用长期凭据换新, 调用方据此持久化。
+	RefreshedCookie string `json:"refreshed_cookie,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
+// Resolve 按歌曲 ID 直接取下载地址, 不经过搜索。
+func (c *Client) Resolve(ctx context.Context, request ResolveRequest) (ResolveResponse, error) {
+	request.Source = strings.TrimSpace(request.Source)
+	request.ID = strings.TrimSpace(request.ID)
+	if request.Source == "" || request.ID == "" {
+		return ResolveResponse{}, errors.New("provider resolve requires source and id")
+	}
+	var payload ResolveResponse
+	if err := c.postJSON(ctx, "/v1/resolve", request, &payload); err != nil {
+		return ResolveResponse{}, err
+	}
+	if payload.Error != "" {
+		return ResolveResponse{}, errors.New(payload.Error)
+	}
+	return payload, nil
+}
+
 func (c *Client) Lyric(ctx context.Context, request LyricRequest) (string, error) {
 	payload, err := c.fetchLyric(ctx, request)
 	if request.InlineTranslations {

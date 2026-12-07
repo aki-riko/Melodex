@@ -1288,6 +1288,39 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 - **坑:侧栏必须带 `include_imported=1`**(`listCollections({includeImported:true})`,CollectionsContext 已改),否则导入歌单不显示——后端默认列表只返 manual+favorite。
 - 验证(本机桌面模式二进制,2026-07):`/api/v1/user_playlists` 未登录返 200 且 4 源各带正确 source_name + require cookie error;import 建引用型歌单返 id+自动补 link;重复导入返 duplicate;默认列表不含 imported、include_imported=1 可见。前后端 build/test 零回归。
 
+## 歌单/专辑详情与「按 ID 取址」(2026-12 修)
+
+### 网易歌单/专辑详情两个真实缺陷(用户报「搜出来网易云的歌单里面是空的」)
+- **专辑详情必须读 `album.songs`**。`/api/album/<id>` 的歌曲列表在 `album.songs`,
+  **顶层 `songs` 恒为空**(实测 `/api/album/2866725`: 顶层 0 首、album.songs 14 首)。
+  `platforms/netease.py` 原先读 `payload.get("songs")`, 导致专辑详情恒空 —— 前端表现
+  就是「网易云专辑打开是空的」。已在 `test_collections.py` 锁死。
+- **歌单详情要按 `trackIds` 补齐**。`/api/v6/playlist/detail` 现在只回**前 10 首**
+  (实测 trackCount=40 / tracks=10 / trackIds=40), 其余必须用 `/api/song/detail`
+  批量补(200 一批)。只读 `tracks` 会让歌单少 3/4。
+- 真实数据验证(2026-12, 直连网易线上): 专辑 2866725 → 14/14 首, 歌单 2218171336
+  → 40/40 首(补齐只用 1 次批量请求)。
+
+### `/v1/resolve`:按 ID 直接取址, 不再为每首歌搜一次(2026-12)
+- **事故**: 歌单/专辑批量下载 14 首, 每首取址都要「歌名 歌手 → 搜索」; 几秒内十几条
+  搜索把 QQ 打成 `code=2001`, 其中 4 首下载失败(生产日志: 22:47 同一批 POST 3.25s
+  后 500, `err=provider rate limited the search`)。网易同理会回 405 全域限流。
+- **修法**: sidecar 新增 `POST /v1/resolve` `{source,id,cookie}` —— qq 用 songmid
+  直接 vkey(`qq_source.resolve_by_mid`), 网易用数字 id 直接 eapi
+  (`netease_source.resolve_by_id`)。Go 侧 `core.ResolveProviderMedia` 的顺序:
+  1. 10 分钟解析缓存命中 → 直接返回;
+  2. 按 ID 取址(qq/netease);
+  3. 回退原有搜索取址(其他源 / 旧版 sidecar / 按 ID 失败)。
+  **第 3 步必须保留**: Go 与 provider 是两个镜像分别滚动部署, 旧 sidecar 没有
+  `/v1/resolve`。按 ID 拿到地址后会写回解析缓存, 同一首在 TTL 内不再打上游。
+- 真实验证(2026-12): QQ 匿名按 mid 取址 3 首原失败曲 0.66~0.77s 全部成功
+  (`O600` ogg); 网易两首 28748583 / 1950727325 经真实 eapi 取到 exhigh mp3;
+  本地起真实 sidecar 打 `/v1/resolve` 端到端 200。
+- 门禁: `test_app.py::ResolveDispatchTests`、`test_qq_source.py::QQResolveByMidTests`、
+  `core/provider_bridge_test.go` 的
+  `TestProviderResolveMediaPrefersIDAndFallsBackToSearch`(含"非 qq/netease 不得
+  走按 ID"的反向断言)、`bridge/client_test.go` 的 Resolve 映射。
+
 ## 搜索排序(2026-06 重写,Web 与 Subsonic 共用)
 
 `json_api.go` 的 `/api/v1/search` 和 facade 的 search3 都用 `sortSongsByRelevance`:综合分 = 本地相关性 `relevanceScore`(歌名完全=1000/开头600/含400/多词累加/歌手+80) + 上游名次分 `upstreamRankScore`(各源返回序,译名匹配不到时兜底) + 正版信号 `officialBonus`(无损+600/付费+200) − 翻唱降权 `coverPenalty`(歌名含 Cover/翻唱/钢琴版/伴奏/纯音乐等强特征罚1200/Live等弱罚300);**无正版信号的完全匹配封顶到 600**(防译名翻唱白嫖歌名霸榜),同分按真实码率降序。前端 Download.js 信任后端返回序(relevance 字段取 -origIdx 不本地重算)。

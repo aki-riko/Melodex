@@ -292,3 +292,52 @@ class SingleFlightTests(unittest.TestCase):
                 app.search({"source": "qq", "keyword": "晴天", "limit": 5, "cookie": ""},
                            client_factory=FakeClient, work_dir=work_dir)
         self.assertEqual(len(calls), 2, "带 client_factory 的调用不参与合并")
+
+class ResolveDispatchTests(unittest.TestCase):
+    """按 ID 取址的分发契约。
+
+    事故背景(2026-12 生产): 歌单/专辑批量下载把"取一首歌的地址"退化成一次关键词
+    搜索, 几秒内十几条搜索被上游限流, 部分歌下载失败。按 ID 取址后必须:
+      · qq / netease 分发到各自的原生解析;
+      · 失败只回空 url(由 Go 回退搜索), 不能在 sidecar 抛错;
+      · 不支持的源明确拒绝, 避免悄悄返回空。
+    """
+
+    def test_qq_dispatch_uses_native_resolver_and_returns_refreshed_cookie(self):
+        def fake_resolve(mid, cookie, *, refreshed_cookie_sink=None):
+            self.assertEqual(mid, "0025NhlN2yWrP4")
+            self.assertEqual(cookie, "qm_keyst=old")
+            if refreshed_cookie_sink is not None:
+                refreshed_cookie_sink["cookie"] = "qm_keyst=fresh"
+            return {"url": "https://ws.stream.qqmusic.qq.com/x.m4a", "ext": "m4a"}
+
+        with mock.patch.object(app.qq_source, "resolve_by_mid", side_effect=fake_resolve) as patched:
+            result = app.resolve({"source": "qq", "id": "0025NhlN2yWrP4", "cookie": "qm_keyst=old"})
+        patched.assert_called_once()
+        self.assertEqual(result["url"], "https://ws.stream.qqmusic.qq.com/x.m4a")
+        self.assertEqual(result["ext"], "m4a")
+        self.assertEqual(result["refreshed_cookie"], "qm_keyst=fresh")
+
+    def test_netease_dispatch_uses_native_resolver(self):
+        with mock.patch.object(
+            app.netease_source, "resolve_by_id",
+            return_value={"url": "https://m701.music.126.net/x.flac", "ext": "flac"},
+        ) as patched:
+            result = app.resolve({"source": "netease", "id": "28748583"})
+        patched.assert_called_once_with("28748583", "")
+        self.assertEqual(result["url"], "https://m701.music.126.net/x.flac")
+        self.assertEqual(result["ext"], "flac")
+
+    def test_resolve_failure_returns_empty_url_instead_of_raising(self):
+        with mock.patch.object(app.qq_source, "resolve_by_mid", return_value={}):
+            result = app.resolve({"source": "qq", "id": "unknown"})
+        self.assertEqual(result["url"], "")
+        self.assertEqual(result["ext"], "")
+
+    def test_unsupported_source_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "not supported"):
+            app.resolve({"source": "kugou", "id": "hash"})
+
+    def test_missing_id_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "requires source and id"):
+            app.resolve({"source": "qq", "id": ""})

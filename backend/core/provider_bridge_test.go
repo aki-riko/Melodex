@@ -12,6 +12,112 @@ import (
 	providermodel "github.com/aki-riko/Melodex/backend/internal/provider/model"
 )
 
+// 取址必须优先走「按 ID 直接解析」, 失败再回退搜索。
+//
+// 事故背景(2026-12, NAS 生产日志): 歌单/专辑里的歌每次播放或下载都要拿「歌名 歌手」
+// 搜一遍上游, 批量下载 14 首时几秒内打出十几条搜索, QQ 回 code=2001, 其中 4 首
+// 被判定取不到地址而下载失败(3.25s 500, err=provider rate limited the search)。
+// 按 ID 取址只有 vkey 一步, 与搜索限流彻底隔离; 但 sidecar 与后端分开滚动部署,
+// 旧版 sidecar 没有 /v1/resolve, 所以失败必须回退到搜索, 不能直接报错。
+func TestProviderResolveMediaPrefersIDAndFallsBackToSearch(t *testing.T) {
+	resetProviderBridgeStateForTest()
+	defer resetProviderBridgeStateForTest()
+
+	var resolveCalls, searchCalls atomic.Int32
+	var resolveFails atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/resolve":
+			resolveCalls.Add(1)
+			if resolveFails.Load() {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "not found"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"url": "https://media.example.test/by-id.flac", "ext": "flac",
+			})
+		case "/v1/search":
+			searchCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"songs": []providermodel.Track{{
+					ID: "song-1", Source: "qq", Name: "晴天", Artist: "周杰伦",
+					URL: "https://media.example.test/by-search.flac", Ext: "flac",
+				}},
+			})
+		default:
+			t.Errorf("unexpected provider request: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	t.Setenv(providerBridgeURLEnv, server.URL)
+
+	song := providermodel.Track{ID: "song-1", Source: "qq", Name: "晴天", Artist: "周杰伦"}
+	media, err := ResolveProviderMedia(&song)
+	if err != nil || media.URL != "https://media.example.test/by-id.flac" {
+		t.Fatalf("media = %#v, err = %v", media, err)
+	}
+	if resolveCalls.Load() != 1 || searchCalls.Load() != 0 {
+		t.Fatalf("resolve=%d search=%d, 期望只按 ID 取址", resolveCalls.Load(), searchCalls.Load())
+	}
+
+	// 解析缓存命中: 同一首再次取址不应新增任何 provider 请求。
+	media, err = ResolveProviderMedia(&song)
+	if err != nil || media.URL != "https://media.example.test/by-id.flac" {
+		t.Fatalf("cached media = %#v, err = %v", media, err)
+	}
+	if resolveCalls.Load() != 1 || searchCalls.Load() != 0 {
+		t.Fatalf("缓存未生效: resolve=%d search=%d", resolveCalls.Load(), searchCalls.Load())
+	}
+
+	// /v1/resolve 不可用(旧版 sidecar)时必须回退搜索, 而不是让播放/下载失败。
+	resetProviderBridgeStateForTest()
+	resolveFails.Store(true)
+	media, err = ResolveProviderMedia(&song)
+	if err != nil || media.URL != "https://media.example.test/by-search.flac" {
+		t.Fatalf("fallback media = %#v, err = %v", media, err)
+	}
+	if searchCalls.Load() != 1 {
+		t.Fatalf("search calls = %d, 期望回退搜索一次", searchCalls.Load())
+	}
+}
+
+// 其他源(不支持按 ID 取址)必须保持原有搜索取址行为, 不得打 /v1/resolve。
+func TestProviderResolveMediaKeepsSearchForUnsupportedSources(t *testing.T) {
+	resetProviderBridgeStateForTest()
+	defer resetProviderBridgeStateForTest()
+
+	var resolveCalls, searchCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/resolve":
+			resolveCalls.Add(1)
+			http.NotFound(w, r)
+		case "/v1/search":
+			searchCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"songs": []providermodel.Track{{
+					ID: "kugou-hash", Source: "kugou", Name: "晴天", Artist: "周杰伦",
+					URL: "https://media.example.test/kugou.mp3", Ext: "mp3",
+				}},
+			})
+		default:
+			t.Errorf("unexpected provider request: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	t.Setenv(providerBridgeURLEnv, server.URL)
+
+	song := providermodel.Track{ID: "kugou-hash", Source: "kugou", Name: "晴天", Artist: "周杰伦"}
+	media, err := ResolveProviderMedia(&song)
+	if err != nil || media.URL != "https://media.example.test/kugou.mp3" {
+		t.Fatalf("media = %#v, err = %v", media, err)
+	}
+	if resolveCalls.Load() != 0 || searchCalls.Load() != 1 {
+		t.Fatalf("resolve=%d search=%d, 非 qq/netease 不得走按 ID 取址", resolveCalls.Load(), searchCalls.Load())
+	}
+}
+
 func TestProviderBridgeSearchDownloadAndLyrics(t *testing.T) {
 	resetProviderBridgeStateForTest()
 	defer resetProviderBridgeStateForTest()
@@ -19,20 +125,30 @@ func TestProviderBridgeSearchDownloadAndLyrics(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/search" {
-			t.Fatalf("unexpected provider request: %s %s", r.Method, r.URL.Path)
+		if r.Method != http.MethodPost {
+			t.Fatalf("unexpected provider method: %s", r.Method)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"songs": []providermodel.Track{{
-				ID: "song-1", Source: "qq", Name: "晴天", Artist: "周杰伦",
-				URL: "https://media.example.test/audio.flac", Ext: "flac",
-				Extra: map[string]string{
-					"lyric":            "[00:00.00]晴天",
-					"download_headers": `{"X-Provider-Test":"applied"}`,
-					"has_lossless":     "1",
-				},
-			}},
-		})
+		switch r.URL.Path {
+		case "/v1/search":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"songs": []providermodel.Track{{
+					ID: "song-1", Source: "qq", Name: "晴天", Artist: "周杰伦",
+					URL: "https://media.example.test/audio.flac", Ext: "flac",
+					Extra: map[string]string{
+						"lyric":            "[00:00.00]晴天",
+						"download_headers": `{"X-Provider-Test":"applied"}`,
+						"has_lossless":     "1",
+					},
+				}},
+			})
+		case "/v1/resolve":
+			// 缓存被清掉后的再次取址走按 ID 直接解析(qq/netease 支持), 不再搜索。
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"url": "https://media.example.test/audio.flac", "ext": "flac",
+			})
+		default:
+			t.Fatalf("unexpected provider request: %s", r.URL.Path)
+		}
 	}))
 	defer server.Close()
 	t.Setenv(providerBridgeURLEnv, server.URL)

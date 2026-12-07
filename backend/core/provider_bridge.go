@@ -372,6 +372,22 @@ func providerDownloadURL(source string, song *providermodel.Track) (string, erro
 	return media.URL, nil
 }
 
+// providerResolveByIDSources 是支持"已知 ID 即可取播放地址"的源。
+//
+// qq/netease 的上游接口都能只凭歌曲 ID 取址(QQ vkey 只认 songmid、网易 eapi 只认
+// 数字 id)。歌单/专辑里的歌本就知道 ID, 走这条路径可以完全绕开"按歌名搜索"——
+// 批量下载十几首时那串搜索会在几秒内触发上游限流(QQ code=2001 / 网易 405),
+// 表现为部分歌下载失败(2026-12 生产事故)。
+var providerResolveByIDSources = map[string]struct{}{
+	"qq": {}, "netease": {},
+}
+
+// ResolveProviderMedia 解析一首歌的播放地址。
+//
+// 顺序(每一步失败都静默进入下一步, 行为与只有第 3 步时等价):
+//  1. 近 10 分钟解析缓存命中 → 直接返回, 连取址请求都不发;
+//  2. 按 ID 直接取址(qq/netease) → 歌单/专辑曲目的常规路径, 与搜索限流隔离;
+//  3. 回退到原有的"搜索 → 按 ID 命中 → 取址"路径(其他源 / 旧版 sidecar / 按 ID 失败)。
 func ResolveProviderMedia(song *providermodel.Track) (ProviderMedia, error) {
 	if song == nil {
 		return ProviderMedia{}, errors.New("song is nil")
@@ -380,15 +396,76 @@ func ResolveProviderMedia(song *providermodel.Track) (ProviderMedia, error) {
 	if !providerBridgeSupports(source) {
 		return ProviderMedia{}, fmt.Errorf("unsupported source: %s", source)
 	}
-	resolved, err := resolveProviderSong(source, song, cookieForSource(source))
+	cookie := cookieForSource(source)
+	if cached, ok := loadProviderSong(source, strings.TrimSpace(song.ID), cookie); ok {
+		if media, ok := providerMediaFromTrack(cached); ok {
+			return media, nil
+		}
+	}
+	if media, ok := resolveProviderMediaByID(source, song, cookie); ok {
+		return media, nil
+	}
+	resolved, err := resolveProviderSong(source, song, cookie)
 	if err != nil {
 		return ProviderMedia{}, err
 	}
-	urlStr := strings.TrimSpace(resolved.URL)
-	if urlStr == "" || resolved.IsInvalid {
+	media, ok := providerMediaFromTrack(resolved)
+	if !ok {
 		return ProviderMedia{}, errors.New("provider returned an invalid download URL")
 	}
-	return ProviderMedia{URL: urlStr, PlayAuth: strings.TrimSpace(resolved.Extra["play_auth"])}, nil
+	return media, nil
+}
+
+// providerMediaFromTrack 把已解析的歌曲转成取址结果; 无地址或标记无效时返回 false。
+func providerMediaFromTrack(track providermodel.Track) (ProviderMedia, bool) {
+	urlStr := strings.TrimSpace(track.URL)
+	if urlStr == "" || track.IsInvalid {
+		return ProviderMedia{}, false
+	}
+	return ProviderMedia{URL: urlStr, PlayAuth: strings.TrimSpace(track.Extra["play_auth"])}, true
+}
+
+// resolveProviderMediaByID 按歌曲 ID 直接取址。
+//
+// 失败(含 sidecar 尚未升级到 /v1/resolve 时的 404)一律返回 ok=false,
+// 由调用方回退到搜索路径 —— 部署是 Go 与 sidecar 两个镜像分别滚动的,
+// 这条兼容路径必须保留。
+func resolveProviderMediaByID(source string, song *providermodel.Track, cookie string) (ProviderMedia, bool) {
+	if _, supported := providerResolveByIDSources[source]; !supported {
+		return ProviderMedia{}, false
+	}
+	client, err := getProviderBridgeClient()
+	if err != nil {
+		return ProviderMedia{}, false
+	}
+	response, err := client.Resolve(context.Background(), bridge.ResolveRequest{
+		Source: source, ID: strings.TrimSpace(song.ID), Cookie: cookie,
+	})
+	if err != nil {
+		return ProviderMedia{}, false
+	}
+	persistRefreshedCookie(source, cookie, response.RefreshedCookie)
+	urlStr := strings.TrimSpace(response.URL)
+	if urlStr == "" {
+		return ProviderMedia{}, false
+	}
+	// 写回解析缓存: 同一首在缓存 TTL 内再播放/下载不再打上游。
+	// Extra 必须克隆后改 —— 直接改 song.Extra 会连带改到调用方的 map。
+	resolved := *song
+	resolved.Extra = cloneStringMap(song.Extra)
+	resolved.URL = urlStr
+	resolved.IsInvalid = false
+	if extension := strings.TrimSpace(response.Ext); extension != "" {
+		resolved.Ext = extension
+		if isLosslessAudioExtension(extension) {
+			if resolved.Extra == nil {
+				resolved.Extra = make(map[string]string, 1)
+			}
+			resolved.Extra["has_lossless"] = "1"
+		}
+	}
+	cacheProviderSong(resolved, cookie)
+	return ProviderMedia{URL: urlStr, PlayAuth: strings.TrimSpace(response.PlayAuth)}, true
 }
 
 func providerLyrics(source string, song *providermodel.Track) (string, error) {

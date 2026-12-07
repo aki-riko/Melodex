@@ -1059,3 +1059,44 @@ class VkeyEndpointTests(unittest.TestCase):
                 )
         self.assertTrue(calls, "应当发出取地址请求")
         self.assertEqual(calls[0], qq_source.QQ_CGI_URL)
+
+
+class QQResolveByMidTests(unittest.TestCase):
+    """按 mid 直接取址(不搜索)的契约。
+
+    2026-12 生产事故: 批量下载 14 首歌时, 每首都走「歌名 歌手 → 搜索」取址,
+    几秒内十几条搜索触发 QQ code=2001, 其中 4 首被判取不到地址而失败。
+    按 mid 取址只打 vkey 一步, 必须:
+      · 完全不发搜索请求(这是与限流隔离的关键);
+      · 返回真实可用的地址与扩展名;
+      · 上游没有 purl 时返回空 dict, 由 Go 回退搜索, 不能抛错。
+    """
+
+    def setUp(self):
+        qq_source._status.clear()
+
+    def test_resolve_by_mid_skips_search(self):
+        backend = FakeBackend([], purl_by_quality={"quality": "F000"})
+        with mock.patch.object(qq_source, "_post", backend):
+            with mock.patch.object(qq_source, "_probe_media_url", return_value=(True, 206)):
+                result = qq_source.resolve_by_mid("AAA", "")
+        self.assertEqual(result["ext"], "flac")
+        self.assertTrue(result["url"].endswith("F000AAA.vkey"))
+        search_calls = [
+            call for call in backend.calls
+            if f"{qq_source.SEARCH_MODULE}.{qq_source.SEARCH_METHOD}" in call["payload"]
+        ]
+        self.assertEqual(search_calls, [], "按 mid 取址绝不能退化成一整次搜索")
+        vkey_calls = [call for call in backend.calls if (call["payload"].get("req_1") or {}).get("module") == qq_source.VKEY_MODULE]
+        self.assertEqual(len(vkey_calls), 1)
+
+    def test_resolve_by_mid_returns_empty_without_purl(self):
+        backend = FakeBackend([], purl_plan=[[]])
+        with mock.patch.object(qq_source, "_post", backend):
+            with mock.patch.object(qq_source, "_probe_media_url", return_value=(True, 206)):
+                result = qq_source.resolve_by_mid("AAA", "")
+        self.assertEqual(result, {}, "取不到地址必须回空, 交给 Go 回退搜索")
+
+    def test_resolve_by_mid_rejects_empty_mid(self):
+        with mock.patch.object(qq_source, "_post", side_effect=AssertionError("should not be called")):
+            self.assertEqual(qq_source.resolve_by_mid("  ", ""), {})

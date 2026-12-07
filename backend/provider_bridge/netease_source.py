@@ -449,6 +449,32 @@ def _extension(url: str, level: dict[str, Any]) -> str:
     return strict_string(level.get("type")).lower()
 
 
+def resolve_by_id(song_id: str, cookie: str = "", session: Any | None = None) -> dict[str, Any]:
+    """按数字歌曲 id 直接取播放地址, **不经过搜索**。
+
+    播放/下载链路对歌单、专辑里的歌是按 ID 取址的: 这些歌在进入页面时就已经知道 id,
+    再拿「歌名 歌手」搜一遍纯属浪费; 批量下载十几首时那串搜索会在几秒内打完,
+    直接把网易打成 code=405 全域限流(历史事故见 resolveProviderSong 注释)。
+
+    返回 `{}` 表示这条路径拿不到地址(付费曲匿名、上游抖动等), 调用方回退原有搜索路径。
+    """
+    song_id = strict_string(song_id)
+    if not song_id or not song_id.isdigit():
+        # 网易歌曲 id 是纯数字; 非数字不可能是本源的 id, 不白打上游。
+        return {}
+    resolution = resolve_play_url(song_id, cookie, session)
+    if not resolution:
+        return {}
+    url = strict_string(resolution.get("url"))
+    if not url:
+        return {}
+    return {
+        "url": url,
+        "ext": _extension(url, resolution),
+        "level": strict_string(resolution.get("level")),
+    }
+
+
 def build_payload(
     raw: dict[str, Any],
     detail: dict[str, Any] | None,
@@ -633,6 +659,7 @@ __all__ = [
     "request_level",
     "request_levels",
     "reset_rate_limit_cooldown",
+    "resolve_by_id",
     "resolve_play_url",
     "search_by_lyric",
     "search_songs",

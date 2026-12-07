@@ -17,8 +17,11 @@ import (
 )
 
 const (
-	apiCacheNamespaceRecommend         = "recommend"
-	apiCacheNamespacePlaylistDetail    = "playlist_detail"
+	apiCacheNamespaceRecommend = "recommend"
+	// playlist_detail:v2 —— 2026-12 修复网易歌单只回前 10 首(按 trackIds 补齐)后,
+	// 旧缓存里是"缺 3/4 曲目"的响应, 必须换 namespace 让它们立即失效,
+	// 否则升级后最长 7 天内仍会拿旧缓存给用户看(与 search_cache 版本号同一纪律)。
+	apiCacheNamespacePlaylistDetail    = "playlist_detail:v2"
 	apiCacheNamespaceAlbumDetail       = "album_detail:v2"
 	apiCacheNamespacePlaylistCategory  = "playlist_categories"
 	apiCacheNamespaceCategoryPlaylists = "category_playlists"

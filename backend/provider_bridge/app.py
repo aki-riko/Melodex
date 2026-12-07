@@ -453,6 +453,38 @@ def _search_impl(
         return result
 
 
+def resolve(payload: dict[str, Any]) -> dict[str, Any]:
+    """按歌曲 ID 直接解析下载地址(**不搜索**)。
+
+    只有"已知 id 即可取址"的源走这里(qq / netease)。播放与批量下载对歌单、专辑里
+    的歌走这条路径, 避免把"取一首歌的地址"退化成一整次关键词搜索 —— 批量场景下
+    几秒内十几条搜索会触发上游限流(QQ code=2001 / 网易 405), 表现为部分歌下载失败。
+
+    返回空 url 表示这条路径没拿到地址, 由 Go 侧回退到原有搜索取址; 绝不在这里抛错,
+    否则一次上游抖动会把整条播放链路变成 502。
+    """
+    source = strict_string(payload.get("source")).lower()
+    song_id = strict_string(payload.get("id"))
+    cookie = strict_string(payload.get("cookie"))
+    if not source or not song_id:
+        raise ValueError("resolve requires source and id")
+    result: dict[str, Any] = {"url": "", "ext": ""}
+    if source == "qq":
+        refreshed: dict[str, str] = {}
+        resolved = qq_source.resolve_by_mid(song_id, cookie, refreshed_cookie_sink=refreshed)
+        if refreshed.get("cookie"):
+            result["refreshed_cookie"] = refreshed["cookie"]
+    elif source == "netease":
+        resolved = netease_source.resolve_by_id(song_id, cookie)
+    else:
+        raise ValueError(f"resolve is not supported for source: {source}")
+    result["url"] = strict_string(resolved.get("url"))
+    result["ext"] = strict_string(resolved.get("ext"))
+    if strict_string(resolved.get("play_auth")):
+        result["play_auth"] = strict_string(resolved.get("play_auth"))
+    return result
+
+
 def lyric(payload: dict[str, Any]) -> dict[str, Any]:
     """按歌曲标识按需取歌词。
 

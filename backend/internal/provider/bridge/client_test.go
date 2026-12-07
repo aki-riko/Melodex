@@ -87,6 +87,69 @@ func TestLyricLoadsBySongID(t *testing.T) {
 	}
 }
 
+func TestResolveMapsProviderResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/resolve" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		var request ResolveRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatal(err)
+		}
+		if request.Source != "qq" || request.ID != "0025NhlN2yWrP4" || request.Cookie != "qm_keyst=x" {
+			t.Fatalf("unexpected payload: %#v", request)
+		}
+		_ = json.NewEncoder(w).Encode(ResolveResponse{
+			URL: "https://ws.stream.qqmusic.qq.com/C4000025NhlN2yWrP4.m4a",
+			Ext: "m4a", RefreshedCookie: "qm_keyst=refreshed",
+		})
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Resolve(context.Background(), ResolveRequest{
+		Source: "qq", ID: "0025NhlN2yWrP4", Cookie: "qm_keyst=x",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.URL != "https://ws.stream.qqmusic.qq.com/C4000025NhlN2yWrP4.m4a" || response.Ext != "m4a" {
+		t.Fatalf("unexpected response: %#v", response)
+	}
+	if response.RefreshedCookie != "qm_keyst=refreshed" {
+		t.Fatalf("refreshed cookie = %q", response.RefreshedCookie)
+	}
+}
+
+func TestResolveReturnsProviderError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(ResolveResponse{Error: "resolve unavailable"})
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Resolve(context.Background(), ResolveRequest{Source: "netease", ID: "28748583"})
+	if err == nil || err.Error() != "resolve unavailable" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestResolveRequiresSourceAndID(t *testing.T) {
+	client, err := NewClient("http://127.0.0.1:1", http.DefaultClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Resolve(context.Background(), ResolveRequest{Source: "qq"}); err == nil {
+		t.Fatal("缺少 id 时必须报错")
+	}
+}
+
 func TestCollectionQRAndAccountContracts(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

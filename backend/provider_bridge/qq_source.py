@@ -1157,6 +1157,45 @@ def search(
     return songs
 
 
+def resolve_by_mid(
+    mid: str,
+    cookie: str,
+    *,
+    refreshed_cookie_sink: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """按 songmid 直接取下载地址, **不经过搜索**。
+
+    为什么需要它(2026-12 真实事故): 歌单/专辑里的歌本来就带着 songmid, 但播放与
+    批量下载走的是「歌名 歌手 → 搜索 → 按 mid 命中 → 取址」。一次批量下载十几首
+    会在几秒内打出十几条搜索, 上游直接回 code=2001, 其中 4 首被判"取不到地址"而
+    下载失败(生产日志: 22:47 同一批请求 3.25s 后全部 500, err=provider rate
+    limited the search)。按 mid 取址只有 vkey 一步, 与搜索限流彻底隔离。
+
+    返回 `{}` 表示这条路径拿不到地址(付费曲无凭证/上游抖动等), 调用方回退搜索。
+    """
+    mid = strict_string(mid)
+    if not mid:
+        return {}
+    state = credential_state(cookie)
+    # 与 search() 同一份续期逻辑: musickey 3 天寿命, 过期后会员曲拿不到 purl。
+    if state["has_key"] and state["expired"] and cookie.strip():
+        refreshed = refresh_musickey(cookie)
+        if refreshed.get("cookie"):
+            cookie = refreshed["cookie"]
+            state = credential_state(cookie)
+            if refreshed_cookie_sink is not None:
+                refreshed_cookie_sink["cookie"] = cookie
+            LOGGER.info("[qq] 按 mid 取址前已自动续期凭证, 当前状态=%s", state["summary"])
+    resolved, mode = _resolve_urls([mid], state, cookie, session=None)
+    entry = resolved.get(mid)
+    if not entry:
+        LOGGER.warning("[qq] 按 mid 取址失败 mid=%s 凭证=%s", mid, state["summary"])
+        return {}
+    quality, ext, url = entry
+    LOGGER.info("[qq] 按 mid 取址 mid=%s 档位=%s 扩展名=%s 模式=%s", mid, quality, ext, mode)
+    return {"url": url, "ext": ext, "quality": quality, "mode": mode}
+
+
 def credential_summary(cookie: str) -> str:
     """给日志/运维用的单行凭证描述。"""
     return credential_state(cookie)["summary"]
@@ -1169,6 +1208,7 @@ __all__ = [
     "credential_summary",
     "cookie_map",
     "fetch_lyric",
+    "resolve_by_mid",
     "search",
     "status",
 ]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from urllib.parse import quote, urlencode
 
 from provider_bridge.collection_common import (
@@ -21,6 +22,13 @@ from provider_bridge.platform_http import PlatformHTTP
 
 
 BASE_URL = "https://music.163.com"
+
+LOGGER = logging.getLogger(__name__)
+
+# 歌单详情接口只回前 10 首(2026-12 实测: trackCount=40, tracks=10, trackIds=40),
+# 剩下的要按 trackIds 打 /api/song/detail 批量补齐。按 200 一批, URL 长度与上游
+# 上限都宽裕(实测请求 40 个 id 一次完成)。
+PLAYLIST_TRACK_DETAIL_CHUNK = 200
 
 
 class NeteaseCollections:
@@ -51,7 +59,47 @@ class NeteaseCollections:
         raw = object_value(payload.get("playlist"))
         if not raw:
             raise ValueError("netease playlist response is empty")
-        return self._playlist(raw), self._songs(raw.get("tracks"))
+        tracks = self._complete_playlist_tracks(
+            list_value(raw.get("tracks")), list_value(raw.get("trackIds"))
+        )
+        return self._playlist(raw), self._songs(tracks)
+
+    def _complete_playlist_tracks(self, tracks, track_ids):
+        """按 trackIds 补齐歌单曲目。
+
+        ★ 2026-12 真实缺陷: `/api/v6/playlist/detail` 现在只回**前 10 首**
+        (`trackCount=40, tracks=10, trackIds=40`), 而 `trackIds` 是全量的。
+        只读 `tracks` 会让用户打开网易歌单只看到 10 首(导入歌单同理), 表现为
+        「歌单缺歌/几乎是空的」。缺的那些用官方 `/api/song/detail` 批量取详情
+        (格式与 tracks 一致, `_songs` 两套字段都认)。
+        """
+        ids = [string(object_value(item).get("id")) for item in list_value(track_ids)]
+        ids = [identifier for identifier in ids if identifier]
+        if not ids:
+            # 旧响应可能没有 trackIds; 保持原有行为, 不猜。
+            return tracks
+        by_id = {}
+        for item in tracks:
+            raw = object_value(item)
+            identifier = string(raw.get("id"))
+            if identifier:
+                by_id[identifier] = raw
+        missing = [identifier for identifier in ids if identifier not in by_id]
+        if not missing:
+            return tracks
+        # 懒导入: 避免 sidecar 启动时 collections 与原生搜索模块互相导入。
+        from provider_bridge import netease_source
+
+        for start in range(0, len(missing), PLAYLIST_TRACK_DETAIL_CHUNK):
+            chunk = missing[start:start + PLAYLIST_TRACK_DETAIL_CHUNK]
+            by_id.update(netease_source.song_details(self.http, chunk))
+        ordered = [by_id[identifier] for identifier in ids if identifier in by_id]
+        if len(ordered) < len(ids):
+            LOGGER.warning(
+                "[netease] 歌单详情缺 %d/%d 首(上游未返回), 已按 trackIds 尽量补齐",
+                len(ids) - len(ordered), len(ids),
+            )
+        return ordered
 
     def album(self, identifier: str, **_):
         identifier = string(identifier)
@@ -61,7 +109,12 @@ class NeteaseCollections:
         raw = object_value(payload.get("album"))
         if not raw:
             raise ValueError("netease album response is empty")
-        return self._album(raw), self._songs(payload.get("songs"))
+        # ★ 2026-12 真实缺陷: 歌曲列表在 `album.songs`, **不在顶层 `songs`**。
+        # 读顶层会让专辑详情恒为空(前端表现为"搜出来的网易云专辑里面是空的"),
+        # 实测 `/api/album/2866725` → 顶层 songs=0, album.songs=14。
+        # 顶层兜底保留: 旧版响应/其他入口曾把 songs 放在顶层, 两种形状都要认。
+        songs = raw.get("songs") or payload.get("songs")
+        return self._album(raw), self._songs(songs)
 
     def parse_playlist(self, link: str, **_):
         identifier = link_id(link, "id")
