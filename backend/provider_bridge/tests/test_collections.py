@@ -233,8 +233,83 @@ class CollectionSidecarTests(unittest.TestCase):
         self.assertNotIn("lossless_available", extra)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class UserPlaylistsByUserIDTests(unittest.TestCase):
+    """查看**指定用户**公开歌单(2026-12 新增)。
+
+    真实探测结论:
+      · 网易 /api/user/playlist?uid=639943 不带 MUSIC_U(只带设备 cookie)
+        返回 code=200 + 11 张歌单;不存在的 uid 返回 200 + 空列表。
+      · QQ fcg_user_created_diss?hostuin=3413833718 匿名可用;
+        对方隐藏歌单时上游回 code=4000 "check privacy error!"。
+      · ★ QQ 该接口的字段名与搜索/分类接口不同(diss_name/diss_cover/song_cnt/
+        listen_num/tid),过去只认 dissname/imgurl/song_count/listennum,
+        所以「我的 QQ 歌单」一直是空的 —— 下面逐字段锁死新口径。
+    """
+
+    def test_netease_user_playlists_uses_given_uid_without_login(self):
+        session = FakeSession([
+            ("https://music.163.com/api/user/playlist", {
+                "code": 200,
+                "playlist": [{
+                    "id": 762336, "name": "TA喜欢的音乐", "trackCount": 107,
+                    "creator": {"nickname": "某人"},
+                }],
+            }),
+        ])
+        result = collection(
+            {"source": "netease", "action": "user_playlists", "user_id": "639943"},
+            session=session,
+        )
+        playlists = result["collections"]
+        self.assertEqual([item["id"] for item in playlists], ["762336"])
+        self.assertEqual(playlists[0]["track_count"], 107)
+        self.assertEqual(playlists[0]["creator"], "某人")
+        urls = [call[1] for call in session.calls]
+        self.assertTrue(all("api/nuser/account/get" not in url for url in urls),
+                        "指定 uid 时不得再查当前登录账号(匿名即可看他人公开歌单)")
+        self.assertIn("uid=639943", urls[0])
+
+    def test_qq_user_playlists_uses_given_uin_and_maps_real_field_names(self):
+        session = FakeSession([
+            ("https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss", {
+                "code": 0, "subcode": 0, "message": "ok",
+                "data": {
+                    "hostname": "腾讯音乐人",
+                    "disslist": [
+                        # tid=0 是「QZone背景音乐」目录项,不是真歌单。
+                        {"diss_name": "QZone背景音乐", "tid": 0, "dirid": 205, "song_cnt": 14},
+                        {
+                            "diss_name": "浅眠序曲", "diss_cover": "https://cover/1.jpg",
+                            "song_cnt": 22, "listen_num": 12141, "tid": 9795841986,
+                        },
+                    ],
+                },
+            }),
+        ])
+        result = collection(
+            {"source": "qq", "action": "user_playlists", "user_id": "3413833718"},
+            session=session,
+        )
+        playlists = result["collections"]
+        self.assertEqual([item["id"] for item in playlists], ["9795841986"])
+        self.assertEqual(playlists[0]["name"], "浅眠序曲")
+        self.assertEqual(playlists[0]["cover"], "https://cover/1.jpg")
+        self.assertEqual(playlists[0]["track_count"], 22)
+        self.assertEqual(playlists[0]["play_count"], 12141)
+        self.assertEqual(playlists[0]["creator"], "腾讯音乐人")
+        self.assertIn("hostuin=3413833718", session.calls[0][1])
+
+    def test_qq_user_playlists_privacy_error_is_reported(self):
+        session = FakeSession([
+            ("https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss", {
+                "code": 4000, "subcode": 0, "message": "check privacy error!",
+            }),
+        ])
+        with self.assertRaisesRegex(ValueError, "未公开歌单"):
+            collection(
+                {"source": "qq", "action": "user_playlists", "user_id": "3509852917"},
+                session=session,
+            )
 
 
 class NeteaseCollectionDetailTests(unittest.TestCase):
@@ -402,3 +477,7 @@ class NeteaseRiskControlTests(unittest.TestCase):
         with mock.patch("provider_bridge.platforms.netease.time.sleep", return_value=None):
             result = collection({"source": "netease", "action": "playlist", "id": "7"}, session=session)
         self.assertEqual([song["id"] for song in result["songs"]], ["11"])
+
+
+if __name__ == "__main__":
+    unittest.main()

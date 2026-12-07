@@ -170,6 +170,9 @@ type jsonSongListResponse struct {
 
 type jsonPlaylistTabsResponse struct {
 	Tabs []jsonPlaylistTab `json:"tabs"`
+	// UID 是 user_playlists 接口实际使用的数字用户 ID(输入可能是主页链接,
+	// 回显规范化结果, 前端横幅才不会把整条链接当成"用户 ID"显示)。
+	UID string `json:"uid,omitempty"`
 	cachedResponseMeta
 }
 

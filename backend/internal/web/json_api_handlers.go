@@ -12,6 +12,7 @@ package web
 
 import (
 	"fmt"
+	"net/http"
 
 	"github.com/aki-riko/Melodex/backend/core"
 	"github.com/aki-riko/Melodex/backend/internal/provider/model"
@@ -76,18 +77,33 @@ func jsonRecommendHandler(c *gin.Context) {
 
 // jsonUserPlaylistsHandler 我在各平台创建/收藏的个人歌单。
 //
+// 带 ?uid= 时改为查看**指定用户**的公开歌单(用户 ID 或主页链接,见
+// normalizeUserPlaylistUID)。两种形态共用 tabs 结构,前端按 source 分栏渲染。
+//
 // **刻意不缓存**:各用户/各登录态的歌单不同,缓存会串(与 AGENTS.md 里
 // "平台会员 cookie 全局共享但个人歌单按登录态"的决策配套)。
 func jsonUserPlaylistsHandler(c *gin.Context) {
+	uid, err := normalizeUserPlaylistUID(c.Query("uid"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	sources := filterAvailableSources(c.QueryArray("sources"), userPlaylistSourceNamesGetter())
-	out := jsonPlaylistTabsResponse{Tabs: loadPlaylistTabsJSON(sources, func(src string) ([]model.RemoteCollection, error) {
+	out := jsonPlaylistTabsResponse{UID: uid, Tabs: loadPlaylistTabsJSON(sources, func(src string) ([]model.RemoteCollection, error) {
+		if uid != "" {
+			fn := userProfilePlaylistsFuncProvider(src)
+			if fn == nil {
+				return nil, fmt.Errorf("该源不支持查看他人歌单")
+			}
+			return fn(uid, 1, 50)
+		}
 		fn := userPlaylistsFuncProvider(src)
 		if fn == nil {
 			return nil, fmt.Errorf("该源不支持个人歌单")
 		}
 		return fn(1, 50)
 	})}
-	c.JSON(200, out)
+	c.JSON(http.StatusOK, out)
 }
 
 // jsonPlaylistCategoriesHandler 歌单分类列表(走缓存)。

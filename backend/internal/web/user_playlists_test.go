@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/aki-riko/Melodex/backend/core"
@@ -92,6 +93,90 @@ func TestUserPlaylistsRouteReturnsTabs(t *testing.T) {
 	}
 	if len(qq.Playlists) != 0 {
 		t.Fatalf("qq playlists len=%d, want 0", len(qq.Playlists))
+	}
+}
+
+// TestUserPlaylistsRouteWithUIDUsesProfileProvider 验证带 uid 时走「他人歌单」
+// provider,而不是「我的歌单」provider,且规范化后的 uid 回显给前端。
+func TestUserPlaylistsRouteWithUIDUsesProfileProvider(t *testing.T) {
+	setupUserTestDB(t)
+
+	origFunc := userPlaylistsFuncProvider
+	origProfile := userProfilePlaylistsFuncProvider
+	origNames := userPlaylistSourceNamesGetter
+	t.Cleanup(func() {
+		userPlaylistsFuncProvider = origFunc
+		userProfilePlaylistsFuncProvider = origProfile
+		userPlaylistSourceNamesGetter = origNames
+	})
+
+	userPlaylistSourceNamesGetter = func() []string { return []string{"netease"} }
+	userPlaylistsFuncProvider = func(string) core.UserPlaylistsFunc {
+		t.Fatalf("带 uid 的请求不得走「我的歌单」provider")
+		return nil
+	}
+	var calls []string
+	userProfilePlaylistsFuncProvider = func(source string) core.UserProfilePlaylistsFunc {
+		return func(userID string, page, limit int) ([]model.RemoteCollection, error) {
+			calls = append(calls, fmt.Sprintf("%s|%s|%d|%d", source, userID, page, limit))
+			return []model.RemoteCollection{
+				{ID: "other-1", Name: "TA的歌单", TrackCount: 12, Creator: "某人"},
+			}, nil
+		}
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	RegisterJSONAPIRoutes(r, StartOptions{DisableAuth: true})
+
+	rec := httptest.NewRecorder()
+	// 用带 hash 的主页链接,顺带验证 handler 会做规范化。
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/user_playlists?sources=netease&uid="+url.QueryEscape("https://music.163.com/#/user/home?id=639943"),
+		nil,
+	)
+	req.Header.Set("Accept", "application/json")
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d, want 200, body=%s", rec.Code, rec.Body.String())
+	}
+	var resp jsonPlaylistTabsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v, body=%s", err, rec.Body.String())
+	}
+	if resp.UID != "639943" {
+		t.Fatalf("resp.uid=%q, want 639943(规范化后的数字 ID 必须回显)", resp.UID)
+	}
+	if len(resp.Tabs) != 1 || len(resp.Tabs[0].Playlists) != 1 || resp.Tabs[0].Playlists[0].ID != "other-1" {
+		t.Fatalf("tabs=%+v, want one netease tab with other-1", resp.Tabs)
+	}
+	if len(calls) != 1 || calls[0] != "netease|639943|1|50" {
+		t.Fatalf("profile provider calls=%v, want [netease|639943|1|50]", calls)
+	}
+}
+
+func TestUserPlaylistsRouteRejectsInvalidUID(t *testing.T) {
+	setupUserTestDB(t)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	RegisterJSONAPIRoutes(r, StartOptions{DisableAuth: true})
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/user_playlists?uid=not-a-user", nil)
+	req.Header.Set("Accept", "application/json")
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d, want 400, body=%s", rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("unmarshal: %v, body=%s", err, rec.Body.String())
+	}
+	if body["error"] == "" {
+		t.Fatalf("400 必须带可读 error, body=%s", rec.Body.String())
 	}
 }
 

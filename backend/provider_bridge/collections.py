@@ -48,5 +48,11 @@ def collection(payload: dict[str, Any], *, session=None) -> dict[str, Any]:
     if action == "category":
         return {"collections": client.category(payload.get("category_id"), payload.get("page"), payload.get("limit"))}
     if action == "user_playlists":
-        return {"collections": client.user_playlists(page=payload.get("page"), limit=payload.get("limit"))}
+        return {"collections": client.user_playlists(
+            page=payload.get("page"),
+            limit=payload.get("limit"),
+            # 为空 = 看当前登录账号自己的歌单(cookie 里有谁就是谁);
+            # 非空 = 看指定用户的公开歌单(前端「查看他人歌单」入口)。
+            user_id=str(payload.get("user_id") or ""),
+        )}
     raise ValueError(f"unsupported collection action: {action}")

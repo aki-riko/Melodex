@@ -69,9 +69,12 @@ type CollectionRequest struct {
 	ID         string `json:"id,omitempty"`
 	Link       string `json:"link,omitempty"`
 	CategoryID string `json:"category_id,omitempty"`
-	Page       int    `json:"page,omitempty"`
-	Limit      int    `json:"limit,omitempty"`
-	Cookie     string `json:"cookie,omitempty"`
+	// UserID 只在 action=user_playlists 时有意义:查看指定用户的公开歌单。
+	// 为空表示查看当前登录账号自己的歌单(sidecar 从 cookie 取 uid)。
+	UserID string `json:"user_id,omitempty"`
+	Page   int    `json:"page,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+	Cookie string `json:"cookie,omitempty"`
 }
 
 type CollectionResponse struct {

@@ -116,17 +116,39 @@ class QQCollections:
         payload = self.http.get(LEGACY_URL + "/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg?" + query, headers=HEADERS)
         return self._playlists(at(payload, "data", "list"))
 
-    def user_playlists(self, page: int = 1, limit: int = 50, **_):
-        uin = self._cookie_uin()
+    def user_playlists(self, page: int = 1, limit: int = 50, user_id: str = "", **_):
+        """查看指定用户(或当前登录账号)创建的歌单。
+
+        2026-12 真实探测:
+          · 匿名请求 `fcg_user_created_diss?hostuin=<uin>` 即可拿到他人公开歌单,
+            不需要登录目标账号;
+          · 对方隐藏歌单/uin 不存在时上游回 `code=4000 "check privacy error!"`
+            且没有 data —— 必须如实报错, 静默返回空列表会让用户以为「他没有歌单」。
+
+        ★ 该接口的字段名与搜索/分类接口**不同**(真实响应实测):
+          diss_name / diss_cover / song_cnt / listen_num / tid,
+          而没有 dissid/dissname/imgurl/song_count/listennum。
+          过去 `_playlist` 只认后者, 于是「我的 QQ 歌单」一直是空的。
+        """
+        uin = string(user_id) or self._cookie_uin()
         if not uin:
             raise ValueError("qq login cookie is required")
         page, limit = page_limit(page, limit, 50)
         query = urlencode({"hostuin": uin, "sin": (page - 1) * limit, "size": limit, "format": "json"})
-        payload = self.http.get(LEGACY_URL + "/rsc/fcgi-bin/fcg_user_created_diss?" + query, headers=HEADERS)
+        payload = self.http.get(
+            LEGACY_URL + "/rsc/fcgi-bin/fcg_user_created_diss?" + query, headers=HEADERS
+        )
         items = at(payload, "data", "disslist")
         if items is None:
             items = at(payload, "data", "list")
-        return self._playlists(items)
+        if items is None:
+            code = string(payload.get("code"))
+            message = string(payload.get("message"))
+            raise ValueError(
+                f"该用户未公开歌单或用户 ID 不存在(code={code or '?'} {message})"
+            )
+        # 列表项里没有 creator, 昵称在 data.hostname 上; 带上它卡片才显示归属人。
+        return self._playlists(items, creator=string(at(payload, "data", "hostname")))
 
     def _cookie_uin(self):
         for part in self.cookie.split(";"):
@@ -178,16 +200,27 @@ class QQCollections:
             ))
         return result
 
-    def _playlists(self, value):
-        return [item for item in (self._playlist(object_value(raw)) for raw in list_value(value)) if item["id"]]
+    def _playlists(self, value, creator: str = ""):
+        return [
+            item for item in (self._playlist(object_value(raw), creator=creator) for raw in list_value(value))
+            if item["id"]
+        ]
 
-    def _playlist(self, raw):
+    def _playlist(self, raw, creator: str = ""):
+        # 搜索/分类接口: dissid/disstid;用户歌单接口: tid(整数, 0 表示目录项不是歌单)。
         identifier = first(raw, "dissid", "disstid")
+        if not identifier:
+            tid = integer(raw.get("tid"))
+            identifier = str(tid) if tid else ""
         return collection_payload(
-            identifier=identifier, source=self.source, name=string(raw.get("dissname")),
-            creator=string(at(raw, "creator", "name")), description=string(raw.get("introduction")),
-            cover=first(raw, "imgurl", "logo"), link="https://y.qq.com/n/ryqq/playlist/" + identifier,
-            track_count=first_integer(raw, "song_count", "songnum"), play_count=integer(raw.get("listennum")),
+            identifier=identifier, source=self.source,
+            name=first(raw, "dissname", "diss_name", "name"),
+            creator=creator or string(at(raw, "creator", "name")),
+            description=string(raw.get("introduction")),
+            cover=first(raw, "imgurl", "logo", "diss_cover"),
+            link="https://y.qq.com/n/ryqq/playlist/" + identifier,
+            track_count=first_integer(raw, "song_count", "songnum", "song_cnt"),
+            play_count=first_integer(raw, "listennum", "listen_num"),
         )
 
     def _albums(self, value):

@@ -19,6 +19,11 @@ type QRLoginCreateFunc func() (*model.LoginChallenge, error)
 type QRLoginCheckFunc func(string) (*model.LoginResult, error)
 type UserPlaylistsFunc func(page, limit int) ([]model.RemoteCollection, error)
 
+// UserProfilePlaylistsFunc 查看**指定用户**的公开歌单(不是当前登录账号自己的)。
+// 与 UserPlaylistsFunc 分开而不是加参数:两者的语义完全不同 —— 一个靠 cookie
+// 定位"我是谁",一个靠显式 uid 定位"看谁";合一容易在调用处传错。
+type UserProfilePlaylistsFunc func(userID string, page, limit int) ([]model.RemoteCollection, error)
+
 var (
 	allProviderNames        = []string{"netease", "qq", "kugou", "kuwo", "migu", "fivesing", "jamendo", "joox", "qianqian", "soda", "bilibili", "apple"}
 	collectionProviderNames = []string{"netease", "qq", "kugou", "kuwo", "migu"}
@@ -224,6 +229,24 @@ func GetUserPlaylistsFunc(source string) UserPlaylistsFunc {
 	}
 	return func(page, limit int) ([]model.RemoteCollection, error) {
 		response, err := providerCollections(source, bridge.CollectionRequest{Action: "user_playlists", Page: page, Limit: limit})
+		return response.Collections, err
+	}
+}
+
+// GetUserProfilePlaylistsFunc 查看指定用户公开的歌单。
+//
+// 2026-12 实测: 网易 /api/user/playlist?uid=<他人> 匿名(只带设备 cookie)即可返回,
+// QQ fcg_user_created_diss?hostuin=<他人> 同样匿名可用(对方隐藏歌单时上游回
+// code=4000 check privacy error)。所以这条能力不要求"先登录对方账号"。
+func GetUserProfilePlaylistsFunc(source string) UserProfilePlaylistsFunc {
+	source = strings.TrimSpace(source)
+	if !slices.Contains(userLibrarySourceNames, source) {
+		return nil
+	}
+	return func(userID string, page, limit int) ([]model.RemoteCollection, error) {
+		response, err := providerCollections(source, bridge.CollectionRequest{
+			Action: "user_playlists", UserID: strings.TrimSpace(userID), Page: page, Limit: limit,
+		})
 		return response.Collections, err
 	}
 }

@@ -204,16 +204,29 @@ class NeteaseCollections:
             BASE_URL + "/api/playlist/list?" + query, headers=self._headers()
         ).get("playlists"))
 
-    def user_playlists(self, page: int = 1, limit: int = 50, **_):
-        account = self.http.get(BASE_URL + "/api/nuser/account/get", headers=self._headers())
-        user_id = string(at(account, "profile", "userId")) or string(at(account, "account", "id"))
-        if not user_id:
+    def user_playlists(self, page: int = 1, limit: int = 50, user_id: str = "", **_):
+        """查看指定用户(或当前登录账号)的歌单。
+
+        2026-12 真实探测: 不带 MUSIC_U、只带设备 cookie 请求
+        `/api/user/playlist?uid=639943` 返回 code=200 与 11 张歌单 —— 查看他人
+        公开歌单**不需要目标用户登录**, 也不需要我们自己登录。不存在的 uid
+        返回 code=200 + 空列表(由前端展示「该用户没有公开歌单」)。
+        """
+        uid = string(user_id)
+        if not uid:
+            account = self.http.get(BASE_URL + "/api/nuser/account/get", headers=self._headers())
+            uid = string(at(account, "profile", "userId")) or string(at(account, "account", "id"))
+        if not uid:
             raise ValueError("netease login cookie is required")
         page, limit = page_limit(page, limit, 50)
-        query = urlencode({"uid": user_id, "limit": limit, "offset": (page - 1) * limit})
-        return self._playlists(self.http.get(
+        query = urlencode({"uid": uid, "limit": limit, "offset": (page - 1) * limit})
+        payload = self.http.get(
             BASE_URL + "/api/user/playlist?" + query, headers=self._headers()
-        ).get("playlist"))
+        )
+        code = payload.get("code")
+        if code not in (None, 200):
+            raise ValueError(f"netease user playlists failed(code={code})")
+        return self._playlists(payload.get("playlist"))
 
     def _songs(self, value):
         result = []
