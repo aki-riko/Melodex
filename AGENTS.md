@@ -1288,6 +1288,41 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 - **坑:侧栏必须带 `include_imported=1`**(`listCollections({includeImported:true})`,CollectionsContext 已改),否则导入歌单不显示——后端默认列表只返 manual+favorite。
 - 验证(本机桌面模式二进制,2026-07):`/api/v1/user_playlists` 未登录返 200 且 4 源各带正确 source_name + require cookie error;import 建引用型歌单返 id+自动补 link;重复导入返 duplicate;默认列表不含 imported、include_imported=1 可见。前后端 build/test 零回归。
 
+### 查看并导入「他人的」公开歌单(2026-12 新增)
+
+导入弹窗里可以填**别人的用户 ID 或主页链接**,查看并导入 TA 公开的歌单(同样走引用型导入,
+选中卡片后照常自动下载到服务器)。
+
+- **入口与参数**:`GET /api/v1/user_playlists?uid=<数字ID或主页链接>&sources=<单源>`。
+  带 `uid` 时走 `core.GetUserProfilePlaylistsFunc`(与「我的歌单」的 `GetUserPlaylistsFunc`
+  **分开成两个类型**——一个靠 cookie 定位"我是谁",一个靠显式 uid 定位"看谁"),
+  sidecar 请求带 `user_id` 字段,`collections.py` 透传为 `user_playlists(user_id=...)`。
+  响应新增 `uid` 字段回显规范化后的数字 ID(输入主页链接时前端横幅才不会显示整条链接)。
+- **不需要目标用户登录(真实探测 2026-12)**:
+  网易 `/api/user/playlist?uid=639943` 只带设备 cookie 即返回 200 + 歌单列表;
+  QQ `fcg_user_created_diss?hostuin=3413833718` 匿名可用。不存在的网易 uid 返回 200+空列表,
+  前端显示「该用户没有公开歌单」;QQ 未公开歌单的用户返回 `code=4000 check privacy error!`,
+  sidecar 转成可读错误「该用户未公开歌单或用户 ID 不存在」。
+- **uid 入口只收数字**(`user_playlist_uid.go`):纯数字直接收;主页链接从查询串取
+  `id`/`uin`/`uid`,**网易 `#/user/home?id=` 的 id 在 fragment 里,必须连 fragment 一起解析**。
+  歌单/专辑/歌曲链接明确 400 —— 它们的查询串里也有数字 id,拿来当 uid 会静默查错人。
+  QQ 的加密 uin(`oi4zNKckowE57z**`)不能用于该接口,也一并拒绝。
+- **★ 顺带修掉的既有真 bug:QQ「我的歌单」一直是空的**。`fcg_user_created_diss` 的字段名与
+  搜索/分类接口不同(真实响应实测):`diss_name` / `diss_cover` / `song_cnt` / `listen_num` / `tid`,
+  而 `_playlist` 原先只认 `dissname` / `imgurl` / `song_count` / `listennum` / `dissid`,
+  于是每项 id 解析为空被过滤。现已两种字段名都认;`tid=0` 的「QZone背景音乐」目录项必须过滤;
+  列表项没有 creator,昵称在 `data.hostname` 上。
+- **前端**:`ImportPlaylistModal` 源分栏下方一个输入框 + 「查看」按钮,只查当前选中的源
+  (网易 uid 与 QQ uin 不是同一套编号);查看态显示「正在查看用户 X 的歌单 + 返回我的歌单」。
+- **门禁**:`npm run test:user-playlists`(弹窗→路由→core→sidecar 四层接线 + QQ 字段名);
+  Go `TestNormalizeUserPlaylistUID*`、`TestUserPlaylistsRouteWithUIDUsesProfileProvider`、
+  `TestUserPlaylistsRouteRejectsInvalidUID`;Python `UserPlaylistsByUserIDTests`(3 条)。
+- **真实端到端(2026-12,本机二进制 + 本机 sidecar + 真实上游)**:网易 uid=639943 →
+  25 张(含「周杰伦-喜欢的音乐」107 首);主页链接规范化后同样命中;QQ uin=3413833718 →
+  4 张(含 `tid=9795841986`,22 首,creator=腾讯音乐人,cover 齐全);QQ 隐私用户 →
+  tab.error 带 code=4000;非法 uid → 400。
+- **未验证**:没有在真机浏览器里目视确认新输入框的排版/观感。
+
 ## 歌单/专辑详情与「按 ID 取址」(2026-12 修)
 
 ### 网易歌单/专辑详情两个真实缺陷(用户报「搜出来网易云的歌单里面是空的」)
