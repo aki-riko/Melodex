@@ -207,6 +207,28 @@ MobileTabBar")。已改为 `/export (?:function|const) MobileTabBar/`。
 
 剩每页 0~107ms(一帧级别),首页那 ~90ms 与 188 张封面图渲染相关,暂未继续拆。
 
+#### 首页:卡片级 content-visibility(第三轮)
+
+首页一次挂 7 个 section、188 张卡片封面,视口 794px 只看得到第一个分组;
+切进去时有 **2 个长任务(合计 133~178ms)、最大帧 116ms**。
+
+分两层收敛,都先在真机上用 CDP 注入做 A/B:
+
+| 做法 | 长任务 | 最大帧 |
+|---|---|---|
+| 原始 | 2 个,133~178ms | 116ms |
+| section 级(`.home-section`) | 1 个,86~116ms | 33~50ms(仅注入实验) |
+| **卡片级(`.media-card`)** | **1 个,60~107ms** | **33~50ms** |
+
+- **卡片级比 section 级更细也更好**:卡片有固定的封面比例,`contain-intrinsic-size: auto 210px`
+  估算准确;而且横向滑出视口的卡片不再触发图片加载(实测注入组只载 6~10 张,对照全量 188 张)。
+- 钩子是 `MEDIA_CARD_BASE` 里的 `media-card` 类(首页 / 找歌 / 搜索结果共用),
+  **不要在 CSS 里挑 Tailwind 类名做选择器** —— 那是生成产物,随时会变。
+- ★ **分类浏览(`aria-labelledby="home-categories")不能套 content-visibility**:
+  它是无限滚动,触底哨兵就在 section 内部;整组被跳过时子元素没有几何,
+  IntersectionObserver 永远不触发,加载更多会**静默失效**。这是本轮最容易踩的坑。
+- 两层都保留:section 级跳过整个分组的 header/横向行布局,卡片级再跳过组内屏幕外的卡片。
+
 ### 怎么开 WebView 调试(2026-12 实操,复用方法)
 
 Capacitor 的调试开关默认**跟随构建类型**(`CapConfig` 读
