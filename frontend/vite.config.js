@@ -14,8 +14,14 @@ export default defineConfig({
         name: 'Melodex',
         short_name: 'Melodex',
         description: '音乐发现与多源下载二合一',
-        theme_color: '#181818',
-        background_color: '#181818',
+        // ★ 2026-12: 这里曾是 #181818(Spotify 暗色皮肤时代的遗留值)。
+        //   安装成 PWA 后, Android Chrome 用 manifest 的 theme_color 给**状态栏**上色
+        //   (浏览器标签页才读 index.html 的 meta theme-color, 已按当前主题实时更新)。
+        //   于是浅色界面上方一直压着一条深色状态栏 —— 用户截图报的「大黑边 / 没全屏」。
+        //   取 Fluent 浅色的页面底色 #F3F3F3, 状态栏与页面同色, 视觉上就"消失"了。
+        //   background_color 是启动闪屏的底色, 同理改浅, 不再黑屏闪一下。
+        theme_color: '#F3F3F3',
+        background_color: '#F3F3F3',
         display: 'standalone',
         start_url: '.',
         icons: [

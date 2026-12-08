@@ -1,10 +1,13 @@
 import { coverProxyUrl, getDownloadUrl } from './musicdl';
-import { normalizeSongIdentity, songExtraHash, songIdentityKey } from '../utils/songIdentity';
+import { normalizeSongIdentity, songExtraHash } from '../utils/songIdentity';
+import { stableOfflineRecordKey, stableOfflineSongKey } from '../utils/offlineIdentity';
 import { normalizeSong } from '../utils/songFields';
 import { audioBlobLooksPlayable } from '../utils/audioProbe';
 
 const DB_NAME = 'melodex-offline-audio';
-const DB_VERSION = 1;
+// v2: 离线 key 从 `用户:源:id:extra哈希` 改为 `用户:源:id`。
+//     旧格式见 offlineSongKey 的注释;升级时 migrateLegacyKeys 会把旧记录折叠过来。
+const DB_VERSION = 2;
 const TRACK_STORE = 'tracks';
 
 export const OFFLINE_AUDIO_CHANGED = 'melodex:offline-audio-changed';
@@ -35,11 +38,54 @@ export const canCacheSong = (song) => {
 
 export const offlineExtraHash = songExtraHash;
 
-export const offlineSongKey = (song, userId) => `${userKey(userId)}:${songIdentityKey(song)}`;
+// 离线缓存的唯一身份 = 用户 + 源 + 歌曲 id(见 utils/offlineIdentity.js 的完整说明)。
+//
+// ★ v1 曾把 extra 的哈希也算进来, 那是 bug: extra 里的 `_rank`(搜索结果名次)、
+//   `play_auth` / `download_headers`(带签名的临时凭证)、`lyric`(有的路径带有的不带)
+//   每次取都可能不同, 于是同一首歌换个入口就换一个 key ——
+//   「本机」认不出来、离线播放命中不了、再点「缓存到本机」会重新下载一份。
+export const offlineSongKey = (song, userId) => stableOfflineSongKey(song, userId);
 
 const emitChanged = (detail) => {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent(OFFLINE_AUDIO_CHANGED, { detail }));
+};
+
+// v1 → v2 数据迁移:把 `用户:源:id:extra哈希` 的旧 key 原地折叠成 `用户:源:id`。
+//
+// 为什么必须迁移而不是"新 key 查不到就当没缓存":
+//   用户此前已经下到本机的歌全在旧 key 下, 不迁移的话升级后每一首都会重新下载一遍;
+//   而且同一首歌在历史上有几个不同 extra 就有几份 Blob, 白白占着手机存储。
+//
+// 用游标逐条处理, 而不是 getAll:记录里带音频 Blob(整库可能几个 GB),
+// 游标 + 单条 get 保证任意时刻只有一两条 Blob 在内存里。
+// 同 key 冲突时保留 cachedAt 更新的那份, 另一份删除 —— 这同时清掉了历史重复。
+const migrateLegacyKeys = (store) => {
+  const cursorReq = store.openCursor();
+  cursorReq.onsuccess = () => {
+    const cursor = cursorReq.result;
+    if (!cursor) return;
+    const row = cursor.value || {};
+    const stableKey = stableOfflineRecordKey(row);
+    if (!stableKey || cursor.key === stableKey) {
+      cursor.continue();
+      return;
+    }
+    const existingReq = store.get(stableKey);
+    existingReq.onsuccess = () => {
+      const existing = existingReq.result;
+      if (!existing || String(row.cachedAt || '') > String(existing.cachedAt || '')) {
+        store.put({ ...row, key: stableKey });
+      }
+      store.delete(cursor.key);
+      cursor.continue();
+    };
+    existingReq.onerror = () => { cursor.continue(); };
+  };
+  cursorReq.onerror = () => {
+    // 升级事务由浏览器整体回滚, 下次打开会重试; 这里只留痕, 不吞掉外层错误。
+    console.warn('离线缓存 key 迁移失败', cursorReq.error);
+  };
 };
 
 const openDB = () => new Promise((resolve, reject) => {
@@ -48,13 +94,22 @@ const openDB = () => new Promise((resolve, reject) => {
     return;
   }
   const req = indexedDB.open(DB_NAME, DB_VERSION);
-  req.onupgradeneeded = () => {
+  req.onupgradeneeded = (event) => {
     const db = req.result;
     if (!db.objectStoreNames.contains(TRACK_STORE)) {
       const store = db.createObjectStore(TRACK_STORE, { keyPath: 'key' });
       store.createIndex('userId', 'userId', { unique: false });
       store.createIndex('cachedAt', 'cachedAt', { unique: false });
+      return; // 全新库:没有旧记录要迁移
     }
+    if ((event.oldVersion || 0) < 2) {
+      migrateLegacyKeys(req.transaction.objectStore(TRACK_STORE));
+    }
+  };
+  // 同一个应用只会在操作期间持有连接(withStore 用完即 close), 理论上不会阻塞;
+  // 真被另一个旧版本标签页占住时留一条日志, 便于定位"缓存一直打不开"。
+  req.onblocked = () => {
+    console.warn('离线缓存升级被其它标签页占用，等待其关闭');
   };
   req.onsuccess = () => resolve(req.result);
   req.onerror = () => reject(req.error || new Error('打开离线缓存失败'));

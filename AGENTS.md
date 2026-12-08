@@ -2070,3 +2070,45 @@ gequhai/twot58/livepoo/mp3juice/myfreemp3/tunehub/gdstudio/flmp3): 对「周杰�
 - **同名歌曲排序**:见上方「搜索排序」节(综合分:相关性+上游名次+正版信号−翻唱降权,无正版信号的完全匹配封顶600,同分按真实音质降序)。无"原唱"数据,译名翻唱仍可能压过原名原唱,带歌手/用原名搜最准。
 - **浏览器播放**:Web 前端 `<audio>` 原生解码 FLAC/WAV(现代浏览器支持,playwright 真机验证 FLAC 正常播);MediaSession 已接(锁屏/通知栏/蓝牙控制)。iOS Safari 后台播放限制比 Android 弱,未充分真机验。
 
+
+## PWA 状态栏「大黑边」:manifest 的 theme_color 必须跟界面底色一致(2026-12)
+
+用户截图报「应用软件没全屏显示 / 大黑边」:界面是浅色,顶部状态栏却是一条深色。
+
+- **根因**:`frontend/vite.config.js` 的 PWA manifest 里 `theme_color` / `background_color`
+  一直是 `#181818`(Spotify 暗色皮肤时代的遗留值)。安装成 PWA 后,Chrome 用
+  **manifest 的 theme_color** 给状态栏上色;浏览器标签页才读 `<meta name="theme-color">`,
+  而后者早已按主题实时更新为 #F3F3F3。于是浅色 UI 上方永远压着一条深色状态栏。
+- **线上取证(2026-12-08)**:
+  `curl https://music.9li.life/manifest.webmanifest` → `"theme_color":"#181818"`;
+  同一页面 `<meta name="theme-color" content="#F3F3F3">`。两个值不一致,而截图里状态栏是深的
+  —— 说明安装态 PWA 读的是 manifest,不是 meta。
+- **修法**:manifest 的 `theme_color` / `background_color` 改为 Fluent 浅色底色 `#F3F3F3`
+  (`background_color` 是启动闪屏底色,顺带不再黑一下)。
+- **生效条件**:Chrome 在 PWA 下次启动时刷新 manifest;旧安装可能要启动一两次(或重装)才变色。
+- **已知限制**:manifest 只能有一个静态颜色,不能按深浅主题切换。这里取浅色(默认/回退主题),
+  深色主题下状态栏会偏浅 —— 可读但不跟手。
+- **APK 侧顺带记下(本次未改)**:APK 的状态栏图标外观由 Capacitor SystemBars 按**系统**深浅
+  设置;若用户「App 选浅色、系统是深色」,会出现白图标压浅色顶栏。要修需在原生侧加一条
+  `setAppearanceLightStatusBars` 的桥(JS→native),目前没有做。
+
+## 离线缓存「本机」身份键:只认 source+id,不能带 extra 哈希(2026-12)
+
+用户报「那个下载到本机那个,不能智能识别已经存在的吗,会重复下载啊」。
+
+- **根因**:`offlineSongKey` 曾把 `extra` 的哈希算进 IndexedDB 主键
+  (`用户:源:id:extraHash`)。而 extra 里含有**每次请求都可能变**的字段:
+  - 搜索结果的 `_rank`(它在本次结果里的名次,`app.py:song_to_payload`)、
+    `play_auth` / `download_headers`(带签名的临时凭证)、`lyric`(有的路径带、有的不带);
+  - 歌单/专辑路径同一条歌是 `{song_id, album_id}`(platforms 的 `track_payload`),
+    与搜索路径的 extra **完全不同**。
+  于是同一首歌换个入口就换一个 key:「本机」徽章认不出来 → 再点「缓存到本机」重新下载一份 →
+  IndexedDB 里留下多份 Blob,离线播放也命中不了。
+- **修法**:key 收敛为 `用户:源:id`(`utils/offlineIdentity.js`)。
+  DB_VERSION 1→2,升级时用**游标**逐条把旧 key 折叠到新 key(任何时候只有一两条 Blob 在内存里;
+  同 key 冲突保留 cachedAt 最新的,顺手清掉历史重复)。
+- **门禁**:`npm run test:offline`(`scripts/offlineCacheKey.test.mjs`,10 项):
+  同一首歌在「搜索 extra / 歌单 extra / extra 缺失 / JSON 字符串」四种形态下 key 必须相同;
+  不同 source/id/用户必须不同;旧记录能折叠;并反向断言 offlineSongKey 不得再引用 extra 哈希。
+- **未验证**:项目禁止浏览器自动化,IndexedDB 的升级事务(游标迁移、冲突取舍)没有在真机跑过;
+  逻辑与关键路径来自源码与纯函数测试。下次在真机 PWA/APK 里升级一次并核对「本机」徽章即可确认。
