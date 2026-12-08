@@ -157,6 +157,24 @@ const flushAnimationFrames = (rounds = 1) => {
 };
 
 /**
+ * 可控时钟 —— 必须能精确推进时间。
+ *
+ * ★★★ 为什么必须要它（踩过，导致门禁形同虚设）：
+ *   原来测试用**真实** `performance.now()`，而推进时间的方式是
+ *   `flushAnimationFrames()` —— 它只是同步跑回调，**真实时间几乎没动**。
+ *   于是 `effectivePosition()` 里的外推项 `(now - receivedAt)` 恒等于 0，
+ *   "锚点基准取外推值"这个致命写法就永远暴露不出来：
+ *   本鱼写的「不得冻住歌词」门禁在**有缺陷的代码上依然全绿**（突变验证当场证明）。
+ *
+ *   真机上两次包之间真的过了 250ms，外推才会累积并把位置锁死。
+ *   所以这里把 `performance.now()` 换成可手动推进的假时钟。
+ */
+let fakeNowMs = 1000;
+globalThis.performance = { now: () => fakeNowMs };
+/** 推进假时钟（毫秒）。所有"过了多少时间"的语义都由它决定。 */
+const advanceClock = (ms) => { fakeNowMs += ms; };
+
+/**
  * 暂停 rAF：把回调挂起而不执行。
  *
  * ★ 切歌残留测试必须用这个（踩过两次）：
@@ -355,6 +373,121 @@ try {
       throw new Error(`同一首歌重复推送后主行从「${before}」变成「${after}」，不该重置`);
     }
   });
+
+  // ---------- 锚点保护不得把歌词**冻住** ----------
+  //
+  // ★ 真机事故（2026-11-28，装 0.2.2 后放《冬眠》）：
+  //   锚点保护拿"外推后的位置"当比较基准。外推值随时间无限增长，
+  //   只要两次包之间真的过了 250ms，外推值就永远比新包大 → 每个包都被拒绝 →
+  //   playback.position 再也不更新 → fill 恒为 0、当前行卡住不走。
+  //   实测音频 7.51s→27.31s 在走，歌词窗 fill 恒 0.000、裁剪区宽 0.0。
+  //
+  // ★★ 这一条曾经写成"摆设"（本鱼踩过，已用突变验证抓出）：
+  //   第一版没用假时钟，包之间真实时间几乎没动 → 外推项恒为 0 →
+  //   有缺陷的代码照样全绿。现在每个包之间都用 advanceClock 推 250ms，
+  //   与真机节奏一致，突变验证能立刻变红。
+  {
+    setRafPaused(false);
+    pushState({
+      payload: {
+        type: 'track',
+        track: { id: 'z', source: 'qq', name: '冻结检验', artist: '歌手' },
+        lyrics: [
+          { t: 0, end: 10, text: '第一句', words: null },
+          { t: 10, end: 20, text: '第二句', words: null },
+          { t: 20, end: 30, text: '第三句', words: null },
+        ],
+        position: 0,
+        duration: 60,
+        paused: false,
+        current_index: 0,
+      },
+    });
+
+    // 模拟真实推送：每 250ms 一个 progress 包。
+    //
+    // ★★★ 位置必须**滞后**于已流逝的时间 —— 这是真机的真实情况，也是关键：
+    //   发送侧的位置来自 timeupdate 采样，本身落后几十~250ms。
+    //   而 effectivePosition() 会按"收到包后流逝的真实时间"外推。
+    //   若包里的位置 = 真实流逝时间，外推值恰好追平，暴露不出问题；
+    //   只有包位置**落后**（真机就是这样），外推值才会不断超越新包，
+    //   "拿外推值当基准"的写法才会拒绝一切新包 → 位置冻死。
+    //
+    //   实测真机：音频 7.51→27.31s 在走，fill 恒 0、当前行卡住。
+    const ratios = [];
+    const POSITIONS = [];
+    for (let step = 0; step < 24; step += 1) {
+      const elapsed = step * 0.25;
+      // 包位置比流逝时间落后 200ms（timeupdate 采样滞后），并隔几步轻微回退 10ms
+      const lagged = Math.max(0, elapsed - 0.2);
+      const pos = step % 3 === 0 ? Math.max(0, lagged - 0.01) : lagged;
+      POSITIONS.push(pos);
+      pushState({
+        payload: { type: 'progress', position: pos, duration: 60, paused: false, current_index: 0 },
+      });
+      // ★ 关键：推进假时钟 250ms，让外推项真实累积（真机就是这个节奏）
+      advanceClock(250);
+      flushAnimationFrames(1);
+      ratios.push(fillRatio());
+    }
+
+    test('锚点保护不得冻住歌词（填色必须继续推进）', () => {
+      const first = ratios[0];
+      const last = ratios[ratios.length - 1];
+      if (!(last > first + 0.01)) {
+        throw new Error(
+          `填色没有推进：首 ${first} → 末 ${last}（24 个 250ms 包，位置推进了 6s）`
+            + ' —— 锚点保护把位置锁死了',
+        );
+      }
+      let stuck = 0;
+      for (let i = 1; i < ratios.length; i += 1) {
+        if (Math.abs(ratios[i] - ratios[i - 1]) < 1e-9) stuck += 1;
+      }
+      if (stuck > ratios.length * 0.5) {
+        throw new Error(`填色有 ${stuck}/${ratios.length - 1} 步完全没变，位置被冻住`);
+      }
+    });
+
+    test('歌词位置必须跟得上真实播放进度（不能明显落后）', () => {
+      // 24 步 × 250ms ≈ 6s 真实播放，落在第 0 行（0..10s）。
+      // 包位置落后 200ms 是设计使然，但外推会把它补回来，
+      // 所以最终填色应接近 5.75/10 = 0.575。给 0.15 容差吸收帧对齐误差。
+      const last = ratios[ratios.length - 1];
+      const expectedElapsed = 23 * 0.25; // 最后一次推进后的真实流逝时间
+      const expected = expectedElapsed / 10;
+      if (Math.abs(last - expected) > 0.15) {
+        throw new Error(
+          `填色 ${last.toFixed(3)} 与期望 ${expected.toFixed(3)} 相差过大 —— 位置没跟上进度`
+            + '（包位置滞后 200ms 时，外推必须把它补回来）',
+        );
+      }
+    });
+
+    test('锚点保护生效期间也要能换行', () => {
+      pushState({
+        payload: { type: 'progress', position: 21.5, duration: 60, paused: false, current_index: 2 },
+      });
+      advanceClock(250);
+      flushAnimationFrames(1);
+      const text = elements.get('current-line-base')?.textContent;
+      if (text !== '第三句') {
+        throw new Error(`大幅前进（跨到 21.5s）后主行应为「第三句」，实际「${text}」`);
+      }
+    });
+
+    test('大幅回退（seek）必须被接受，不能卡在旧位置', () => {
+      pushState({
+        payload: { type: 'progress', position: 1.5, duration: 60, paused: false, current_index: 0 },
+      });
+      advanceClock(250);
+      flushAnimationFrames(1);
+      const text = elements.get('current-line-base')?.textContent;
+      if (text !== '第一句') {
+        throw new Error(`seek 回 1.5s 后主行应为「第一句」，实际「${text}」—— 回退被误拦了`);
+      }
+    });
+  }
 
   console.log(`\ndesktop lyrics runtime tests passed (${passed})`);
 } finally {

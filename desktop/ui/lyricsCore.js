@@ -76,6 +76,14 @@ export const lyricFrame = (lyrics, position) => {
 };
 
 /**
+ * 锚点单调保护里「多大的回退算 seek」的默认阈值（秒）。
+ *
+ * 逐行播放时相邻两个锚点只差几百毫秒，而用户拖进度条动辄数秒，
+ * 两者不会混淆。2s 是"明显超过任何正常推进节奏、又不会被歌词行间隔误触发"的值。
+ */
+export const DEFAULT_SEEK_REWIND_SECONDS = 2;
+
+/**
  * 锚点单调保护 —— 收到新的播放位置锚点时，决定是否接受。
  *
  * ★ 为什么需要（2026-11-28 用户报「桌面歌词逐字歌词行首会回弹一下」）：
@@ -84,19 +92,25 @@ export const lyricFrame = (lyrics, position) => {
  *   （实测每次旧 250ms，来自 timeupdate 的采样滞后），位置就会被往回拨，
  *   逐字填色随之后退 —— 行首那一下最明显。
  *
- *   发送侧已改成现取实时位置（`frontend/src/contexts/playerLyricsClock.js`），
- *   但 IPC 仍然有抖动，两条一起做才稳：这里兜住残留的小幅倒退。
+ * ★★ `current` 必须传**上一个锚点**，绝不能传外推后的位置（踩过，很严重）：
+ *   外推值随时间无限增长，包一稀疏就越飘越超前，新包永远比它小 →
+ *   每个包都被拒绝 → 位置再也不更新，只靠外推撞上时长上限后**歌词彻底不动**。
+ *   真机实测（装 0.2.2 放《冬眠》）：音频 7.51s→27.31s 在走，
+ *   但 fill 恒 0、当前行卡住不走。
+ *   外推是"两次包之间的估算"，本就不该参与"能不能接受新事实"的判断。
  *
  * ★ 什么情况**必须**接受倒退（不能一律取大）：
- *   · 换歌：新歌位置本来就可能更小；
- *   · 用户 seek / 重播：位置真的往回跳了。
- *   这两种都由 `force` 明确告知，不靠"猜"。
+ *   · 换歌：新歌位置本来就可能更小 → `force: true`；
+ *   · 用户 seek / 重播：位置真的往回跳了 → 由 `seekRewindSeconds` 兜住，
+ *     回退幅度超过它就视为 seek 放行。逐行播放的相邻锚点差值只有几百毫秒，
+ *     而 seek 动辄数秒，两者不会混淆。
  *
  * @param {object} options
- * @param {number} options.current 当前锚点位置（秒）
+ * @param {number} options.current 上一个**锚点**位置（秒），不是外推值
  * @param {number} options.next 新锚点位置（秒）
  * @param {boolean} options.force 显式跳转/换歌，无条件接受
  * @param {number} options.tolerance 容差（秒）；小于它的倒退视为抖动，保留当前值
+ * @param {number} options.seekRewindSeconds 回退超过此值视为 seek，放行（默认 2s）
  * @returns {number} 应当采用的锚点位置
  */
 export const advanceLyricsAnchor = ({
@@ -104,6 +118,7 @@ export const advanceLyricsAnchor = ({
   next = 0,
   force = false,
   tolerance = 0.03,
+  seekRewindSeconds = DEFAULT_SEEK_REWIND_SECONDS,
 } = {}) => {
   const value = Number(next);
   if (!Number.isFinite(value) || value < 0) {
@@ -121,7 +136,15 @@ export const advanceLyricsAnchor = ({
   // ★ 必须带 epsilon：10.3 - 0.03 - 10.27 在双精度里是 -3.55e-15，
   //   直接用 >= 会把"恰好等于容差"判成越界（playerScrub.js 里记过同一个坑）。
   if (value >= previous - limit - 1e-9) return value;
-  // 明显倒退且不是显式跳转 → 保留当前值，避免填色回弹。
+
+  // 大幅回退 = 用户 seek / 重播，必须接受（否则歌词会卡在旧位置）。
+  // ★ 阈值非法/缺省时必须**回落到默认 2s**，绝不退化成"永远不许回退" ——
+  //   那样一拖进度条歌词就卡死，比回弹严重得多。
+  const rawSeek = Number(seekRewindSeconds);
+  const seekThreshold = Number.isFinite(rawSeek) && rawSeek >= 0 ? rawSeek : DEFAULT_SEEK_REWIND_SECONDS;
+  if (previous - value > seekThreshold) return value;
+
+  // 小幅倒退且不是显式跳转 → 保留当前值，避免填色回弹。
   return previous;
 };
 

@@ -305,4 +305,48 @@ test('锚点：容差参数退化时不影响主行为', () => {
   assert.equal(advanceLyricsAnchor({ current: 10, next: 11, tolerance: Number.NaN }), 11);
 });
 
+test('锚点：大幅回退视为 seek，必须放行（否则歌词卡死在旧位置）', () => {
+  // 用户拖回前面：10s → 3s，回退 7s 远超阈值
+  assert.equal(advanceLyricsAnchor({ current: 10, next: 3 }), 3, 'seek 回退必须接受');
+  // 重播当前歌：120s → 0s
+  assert.equal(advanceLyricsAnchor({ current: 120, next: 0 }), 0, '重播到开头必须接受');
+  // 刚好超过阈值(2s)：10 → 7.9 回退 2.1s
+  assert.equal(advanceLyricsAnchor({ current: 10, next: 7.9 }), 7.9, '超过 2s 的回退按 seek 放行');
+  // 刚好等于阈值：10 → 8 回退 2.0s，不算"超过"
+  assert.equal(advanceLyricsAnchor({ current: 10, next: 8 }), 10, '恰好 2s 仍按回弹拦截');
+});
+
+test('锚点：current 必须是锚点而非外推值（外推会让位置永久冻结）', () => {
+  // 这是真机事故的最小复现：如果调用方传了外推后的值(比锚点大)，
+  // 而新包仍在锚点附近，就会被误判为倒退而拒绝 → 位置再也无法更新。
+  //
+  // 正确用法：current 传上一个锚点，新包即使略小也能被容差放行。
+  const anchor = 10.0;
+  const incoming = 9.99; // 只比锚点旧 10ms，远小于 2s 的 seek 阈值
+  assert.equal(
+    advanceLyricsAnchor({ current: anchor, next: incoming }),
+    incoming,
+    '小于容差的微退应放行，位置必须能继续更新',
+  );
+  // 反向演示错误用法会冻结：外推到了 12s，新包 10.1s → 被判倒退
+  assert.equal(
+    advanceLyricsAnchor({ current: 12, next: 10.1 }),
+    12,
+    '（反例）拿外推值当基准就会拒绝一切新包 —— 这正是导致歌词静止的原因',
+  );
+});
+
+test('锚点：seek 阈值参数退化时按默认值处理，不误拦 seek', () => {
+  // ★ 阈值非法/缺省时**绝不能**退化成"永远不许回退"：
+  //   那样用户一拖进度条，歌词就卡在旧位置不动了（比回弹更严重）。
+  //   所以退化时回落到默认 2s —— seek 照常放行，逐行小回退照常拦截。
+  assert.equal(advanceLyricsAnchor({ current: 10, next: 3, seekRewindSeconds: Number.NaN }), 3,
+    '阈值非法时按默认 2s 处理，7s 的 seek 必须放行');
+  assert.equal(advanceLyricsAnchor({ current: 10, next: 3, seekRewindSeconds: -1 }), 3,
+    '负阈值同样回落到默认');
+  // 但小回退仍然要被拦（保护不能被这层退化绕过）
+  assert.equal(advanceLyricsAnchor({ current: 10, next: 9.5, seekRewindSeconds: Number.NaN }), 10,
+    '0.5s 的小回退仍按回弹拦截');
+});
+
 console.log(`\ndesktop lyrics core tests passed (${passed})`);

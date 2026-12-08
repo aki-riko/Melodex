@@ -947,23 +947,30 @@ const applyStateMessage = (message) => {
       finishTransition();
     }
   }
-  // ★★ 锚点必须做单调保护（2026-11-28 用户报「逐字歌词行首会回弹一下」）。
+  // ★★ 锚点单调保护（2026-11-28）。
   //
-  // `effectivePosition()` = 锚点 + 本地外推，收到新包就用它覆盖锚点。
-  // 若新包带的比"此刻正在外推的位置"更旧，位置会往回拨 → 填色后退。
-  // 实测（离线重放 120s / 12 行）：倒退 14 次、每次 -250ms，
-  // 其中 7 次正落在行首 600ms 内。
+  // 目标：挡住"新包比正在播放的位置更旧"，避免逐字填色往回跳（行首回弹）。
   //
-  // 发送侧已改成现取实时位置（frontend/src/contexts/playerLyricsClock.js），
-  // 这里再兜一层 IPC 抖动。`advanceLyricsAnchor` 的注释写清了什么时候
-  // **必须**接受倒退（换歌 / seek），那些是真实的状态变化，不能被拦。
+  // ★★★ 不能拿 `effectivePosition()`（外推值）当比较基准 —— 这是本鱼踩过的坑：
+  //   `effectivePosition()` = 锚点 + (now - receivedAt)，**会随时间无限外推**。
+  //   只要包稍微稀疏一点，外推值就越飘越超前，而新包永远比它小 →
+  //   **每一个包都被拒绝** → playback.position 再也不更新，只靠外推继续跑，
+  //   直到撞上 `Math.min(duration, ...)` 被夹死 → 歌词彻底不动。
+  //   真机实测（装 0.2.2 后放的《冬眠》）：音频 7.51s→27.31s 在走，
+  //   但 fill 恒 0、裁剪区宽恒 0、当前行卡在「冬眠」不动 —— 就是这个。
   //
-  // ★ 必须在写入新 paused 之前算：`effectivePosition()` 用当前的 paused 决定
-  //   要不要外推，用错一边会把"暂停后停在原处"当成倒退拦掉。
-  const anchorBefore = effectivePosition();
+  // 正确基准是**上一个锚点**（`playback.position` 本身），而不是外推值：
+  //   外推是"两次包之间的估算"，本来就不该参与"能不能接受新事实"的判断。
+  //   锚点单调 = 相邻两个事实不倒退，这既能挡住真实回退，又不会把位置锁死。
+  //
+  // 必须接受倒退的情况（真实状态变化，不能拦）：换歌 / 用户 seek。
+  //   换歌由 `force: isTrackSwitch` 明确告知；
+  //   seek 由**大跨度回退**兜住：LRC 里逐行播放的相邻锚点差值只会是几百毫秒，
+  //   而 seek 动辄数秒。所以"回退超过 SEEK_LIKE_REWIND_SECONDS"时视为 seek 放行。
+  const previousAnchor = playback.position;
   const incomingPosition = Math.max(0, Number(message.position) || 0);
   playback.position = advanceLyricsAnchor({
-    current: anchorBefore,
+    current: previousAnchor,
     next: incomingPosition,
     force: isTrackSwitch,
     tolerance: ANCHOR_TOLERANCE_SECONDS,
