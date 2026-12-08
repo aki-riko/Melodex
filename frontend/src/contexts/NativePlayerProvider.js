@@ -17,6 +17,7 @@ import {
   beginScrub,
   createScrubState,
   endScrub,
+  isScrubbingActive,
   resetScrubState,
   shouldApplyProgressReport,
 } from './playerScrub.js';
@@ -328,9 +329,10 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
     const operation = isPaused ? NativePlayback.play() : NativePlayback.pause();
     operation.catch((error) => setNotice(`播放控制失败：${error?.message || error}`));
   }, [isPaused]);
-  const seek = useCallback((seconds) => {
-    const value = Math.max(0, Number(seconds) || 0);
-    setProgress((current) => ({ ...current, cur: value }));
+  // 拖动中攒下的目标:松手后只发这一次真正的 seek(见 seek 里的实测说明)。
+  const pendingScrubSeekRef = useRef(null);
+
+  const performSeek = useCallback((value) => {
     // 立刻立闸:原生 seekTo 是异步 IPC,而插件每 500ms 还会报一次旧位置,
     // 不压住的话下一次轮询就把拇指位置顶掉(手机端回弹的主因)。
     armSeekTarget(scrubRef.current, value);
@@ -356,19 +358,43 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
       .catch((error) => setNotice(`跳转进度失败：${error?.message || error}`));
   }, []);
 
+  const seek = useCallback((seconds) => {
+    const value = Math.max(0, Number(seconds) || 0);
+    setProgress((current) => ({ ...current, cur: value }));
+    // ★ 拖动中**不**逐帧发 IPC seekTo。
+    //   真机实测(2026-12,服务端日志):按住进度条拖动时每秒发出 16 条 seekTo,
+    //   而 ExoPlayer 的 seek 是异步的,后一条会把前一条打断 —— 12 次请求期间
+    //   currentPosition 一直停在 26~34s、从未跳到目标,表现就是
+    //   「拖的时候声音完全不动,松手也不到位」。
+    //   拖动中只认拇指(更新界面),松手后由 scrubHandlers 的 up/cancel/blur 补发一次。
+    if (isScrubbingActive(scrubRef.current)) {
+      armSeekTarget(scrubRef.current, value);
+      pendingScrubSeekRef.current = value;
+      return;
+    }
+    performSeek(value);
+  }, [performSeek]);
+
+  const flushScrubSeek = useCallback(() => {
+    const value = pendingScrubSeekRef.current;
+    if (value == null) return;
+    pendingScrubSeekRef.current = null;
+    performSeek(value);
+  }, [performSeek]);
+
   // 进度条拖动句柄:与 Web 端同一套语义(拖动中只认拇指)。
   const scrubHandlers = useMemo(() => ({
     onPointerDown: () => beginScrub(scrubRef.current),
-    onPointerUp: () => endScrub(scrubRef.current),
-    onPointerCancel: () => endScrub(scrubRef.current),
-    onBlur: () => endScrub(scrubRef.current),
+    onPointerUp: () => { endScrub(scrubRef.current); flushScrubSeek(); },
+    onPointerCancel: () => { endScrub(scrubRef.current); flushScrubSeek(); },
+    onBlur: () => { endScrub(scrubRef.current); flushScrubSeek(); },
     onKeyDown: (event) => {
       if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
         beginScrub(scrubRef.current);
       }
     },
-    onKeyUp: () => endScrub(scrubRef.current),
-  }), []);
+    onKeyUp: () => { endScrub(scrubRef.current); flushScrubSeek(); },
+  }), [flushScrubSeek]);
 
   const setMode = useCallback((nextValue) => {
     setModeState((current) => {

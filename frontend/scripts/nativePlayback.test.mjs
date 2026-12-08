@@ -186,4 +186,34 @@ const diagSource = await readFile(
 assert.match(diagSource, /"seek_requested":\s*\{\}/, '后端白名单必须放行 seek_requested,否则上报被 400 拒绝');
 assert.match(diagSource, /Seekable\s+string/, '后端必须接收 seekable 字段 —— 它是"能不能拖"的直接判据');
 
+// ---- 静态契约:拖动中不得逐帧发原生 seekTo(2026-12 真机实测) ----
+//
+// 服务端日志证据:按住进度条拖动时每秒约 16 条 seek_requested,
+// 而 ExoPlayer 的 seek 是异步的,后一条会打断前一条 —— 12 次请求期间
+// currentPosition 一直停在 26~34s,从未跳到目标。表现就是"拖动时声音不动、
+// 松手也不到位"。修法是拖动中只更界面、松手补发一次。
+{
+  const seekBlock = providerSource.match(/const seek = useCallback\([\s\S]*?\}, \[[^\]]*\]\);/);
+  assert.ok(seekBlock, '找不到 seek 定义(实现已改?请同步更新本断言)');
+  assert.match(
+    seekBlock[0],
+    /isScrubbingActive\(scrubRef\.current\)/,
+    'seek 必须先判拖动状态 —— 拖动中只认拇指',
+  );
+  assert.match(
+    seekBlock[0],
+    /pendingScrubSeekRef\.current = value/,
+    '拖动中只记下目标位置,不逐帧发 seekTo',
+  );
+  assert.ok(
+    !/NativePlayback\.seekTo/.test(seekBlock[0]),
+    'seek 内不得直接调用 NativePlayback.seekTo —— 每帧一条 IPC 会互相打断,位置永远跟不上',
+  );
+  assert.match(
+    providerSource,
+    /onPointerUp: \(\) => \{ endScrub\(scrubRef\.current\); flushScrubSeek\(\); \}/,
+    '松手(pointerup)必须补发一次真正的 seek,否则拖动结束后声音永远停在原位',
+  );
+}
+
 console.log('nativePlayback tests passed');
