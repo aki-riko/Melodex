@@ -70,6 +70,23 @@ export function ThemeProvider({ children, storage }) {
     applyThemeToDocument(document, resolvedId);
   }, [resolvedId]);
 
+  // Android:把页面**解析后**的深浅同步给原生状态栏/导航栏。
+  //
+  // 为什么需要:Capacitor 的 SystemBars 按**系统** uiMode 决定状态栏图标明暗,
+  // 而页面按用户选的模式渲染。「系统深色 + App 选浅色」时,白色图标压在浅色
+  // 页面上,系统会补一层黑色对比度 scrim(真机采样:#F3F3F3 → #303030),
+  // 就是用户看到的"顶上一条黑边"。旧安装包没有 setBarAppearance 方法,
+  // 调用会被拒绝 —— 这里静默忽略,绝不能影响页面渲染。
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    try {
+      const pending = SystemTheme.setBarAppearance?.({ dark: resolvedId === 'fluent-dark' });
+      pending?.catch?.(() => {});
+    } catch {
+      // 插件不可用(极老包)时什么都不做。
+    }
+  }, [resolvedId]);
+
   // 跟随系统:监听器始终挂载 —— 用户从手动切回 system 时要立刻拿到最新值,
   // 那时再临时注册会有一帧用旧值的空窗。
   //

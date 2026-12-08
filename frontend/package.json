@@ -67,7 +67,7 @@
     "test:favorites": "node scripts/favoriteSync.test.mjs && node scripts/favoriteBatchHearts.test.mjs",
     "test:credential": "node scripts/credentialExpiry.test.mjs",
     "test:playback-reason": "node scripts/playbackReason.test.mjs",
-    "test:theme": "node scripts/themeContract.test.mjs && node scripts/themeContrast.test.mjs && node scripts/fluentMotion.test.mjs",
+    "test:theme": "node scripts/themeContract.test.mjs && node scripts/themeContrast.test.mjs && node scripts/fluentMotion.test.mjs && node scripts/nativeBarTheme.test.mjs",
     "test:ui-consistency": "node scripts/uiConsistency.test.mjs",
     "test:mobile": "node scripts/mobileLayout.test.mjs",
     "test:render-budget": "node scripts/playerRenderBudget.test.mjs",

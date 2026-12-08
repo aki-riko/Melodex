@@ -2091,6 +2091,42 @@ gequhai/twot58/livepoo/mp3juice/myfreemp3/tunehub/gdstudio/flmp3): 对「周杰�
 - **APK 侧顺带记下(本次未改)**:APK 的状态栏图标外观由 Capacitor SystemBars 按**系统**深浅
   设置;若用户「App 选浅色、系统是深色」,会出现白图标压浅色顶栏。要修需在原生侧加一条
   `setAppearanceLightStatusBars` 的桥(JS→native),目前没有做。
+- **2026-12-09 复核**:用户实际用的是**桌面 APK**,那条黑边不是 manifest 导致的
+  (manifest 修复本身仍然正确)。真正原因与修法见下一节。
+
+## APK 状态栏「黑边」:原生跟系统、页面跟用户选择(2026-12-09 修)
+
+用户再次截图「上面的黑边咋还在啊」,确认是 **APK**（不是 PWA）。截图采样:
+页面底色 `#F3F3F3`,状态栏那条是 **`#303030`** —— 正好是 `#F3F3F3` 上叠 80% 黑。
+
+- **根因(读 Capacitor 源码 + 像素采样,不是推测)**:
+  1. `SystemBars.java` 的 `getStyleForTheme()` 只读 `configuration.uiMode`(**系统**深浅),
+     不读 Web 页面主题;`setStyle()` 再按它设置 `isAppearanceLightStatusBars` 和
+     decorView 底色(取主题的 `windowBackground`)。
+  2. Web 页面按**用户在 App 里选的模式**渲染,可以是「系统深色 + App 浅色」。
+  3. 两者不一致 → 白色图标压在浅色页面上,系统补一层黑色对比度 scrim
+     (80% 黑 × #F3F3F3 = #303030),就是那条黑边。
+  - 证据链:`#303030` 精确等于 0.8 黑叠加页面底色;`SystemBars` 只认 uiMode;
+    AppCompat 资源里 `background_material_dark` 也是 `#303030`(两种来源都会得到同色,
+    但修法一致)。`values-night` 里 `windowLightStatusBar=false` 是白图标的来源。
+- **修法(三处接线,缺一处就退回原状)**:
+  - `SystemThemePlugin.kt` 新增 `setBarAppearance({dark})`:用
+    `WindowCompat.getInsetsController(...)` 设置状态栏/导航栏图标明暗,
+    并把 decorView 底色设为 `#F3F3F3` / `#212121`;选中值落 SharedPreferences。
+  - `ThemeContext.jsx`:每次 `resolvedId` 变化后调用
+    `SystemTheme.setBarAppearance({ dark: resolvedId === 'fluent-dark' })`。
+    **必须用 resolvedId(页面实际主题)**,不能用 `prefersDark`(那是系统值)。
+    旧安装包没有此方法,调用静默忽略,不影响渲染。
+  - `MainActivity.kt`:冷启动与 `onConfigurationChanged` 之后按上次存的值重设。
+    ★ 必须在 `super.onConfigurationChanged` **之后** —— super 会转发给 Capacitor
+    的 SystemBars,后者按系统深浅把我们的设置覆盖掉。
+- **门禁**:`npm run test:theme` 现在包含 `scripts/nativeBarTheme.test.mjs`,
+  锁住四处接线 + 两档底色与 `themes.js` 的 `metaColor` 逐字一致 + 顺序断言;
+  已做突变验证(把 `resolvedId` 换成 `prefersDark` → 立刻红)。
+- **验证边界**:**只有编译与静态门禁**。`./gradlew :app:compileDebugKotlin` 与
+  `:app:testDebugUnitTest` 通过、前端 `npm run build` 通过;真机未验证(手机未连 adb)。
+- **生效条件(重要)**:原生改动**必须发新版 APK**;前端改动需部署到 NAS。
+  只发前端的话,旧 APK 没有 `setBarAppearance`,调用被拒后静默忽略,黑边不变。
 
 ## 离线缓存「本机」身份键:只认 source+id,不能带 extra 哈希(2026-12)
 

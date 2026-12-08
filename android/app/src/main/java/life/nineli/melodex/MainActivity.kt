@@ -18,6 +18,9 @@ class MainActivity : BridgeActivity() {
         registerPlugin(SystemThemePlugin::class.java)
         super.onCreate(savedInstanceState)
         configureWebViewDarkMode()
+        // 先用上次页面解析出的主题给状态栏着色,避免远端页面加载前那一段
+        // 按系统深浅渲染出与页面相反的状态栏(用户看到的"黑边")。
+        applyStoredBarAppearance()
         requestNotificationPermission()
     }
 
@@ -50,10 +53,21 @@ class MainActivity : BridgeActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         configureWebViewDarkMode()
+        // ★ 必须在 super 之后重新应用:super 会转发给 Capacitor 的 SystemBars,
+        //   它按**系统** uiMode 重设图标明暗与窗口底色,会把页面主题设置覆盖掉。
+        //   App 里选了固定浅色/深色时,系统深浅与页面主题本来就可以不一致。
+        applyStoredBarAppearance()
         // 插件可能尚未注册完成(冷启动阶段),空安全处理。
         // PluginHandle.instance 是 private 字段,必须走 getInstance()。
         val plugin = bridge?.getPlugin("SystemTheme")?.instance as? SystemThemePlugin
         plugin?.notifyThemeChange()
+    }
+
+    /** 按页面上次解析出的主题给状态栏/导航栏着色(见 SystemThemePlugin 的类注释)。 */
+    private fun applyStoredBarAppearance() {
+        val dark = getSharedPreferences(SystemThemePlugin.PREFS_NAME, MODE_PRIVATE)
+            .getBoolean(SystemThemePlugin.KEY_DARK, false)
+        SystemThemePlugin.applyBarAppearance(this, dark)
     }
 
     private fun requestNotificationPermission() {
