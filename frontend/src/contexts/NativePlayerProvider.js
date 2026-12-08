@@ -337,12 +337,12 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
     // 不压住的话下一次轮询就把拇指位置顶掉(手机端回弹的主因)。
     armSeekTarget(scrubRef.current, value);
     const requestedMs = value * 1000;
+    const song = nowPlayingRef.current;
     NativePlayback.seekTo({ positionMs: requestedMs })
       .then((result) => {
         // 取证:把「请求位置 / 播放器认不认 seek / 实际落点」一起送到服务端日志。
         // 失败绝不能影响播放,所以先构造再单独 catch。
         try {
-          const song = nowPlayingRef.current;
           reportPlaybackDiagnostic({
             event: 'seek_requested',
             source: song?.source || '',
@@ -354,6 +354,31 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
         } catch (error) {
           console.debug('seek 诊断上报失败', error);
         }
+        // ★ 落点取证:MediaController 的 seekTo 是异步的,插件返回里的 currentPosition
+        //   必然是**旧值**(2026-12 实测:请求 100s+ 时 applied 一直停在 26~34s,
+        //   但那可能只是读取时机,不能据此断定 seek 失败)。
+        //   600ms 后重新取一次状态,才能回答"到底跳没跳过去"。
+        globalThis.setTimeout(() => {
+          Promise.resolve(NativePlayback.getState?.())
+            .then((state) => {
+              if (!state) return;
+              const positionMs = Math.max(0, Math.round(Number(state.positionMs) || 0));
+              reportPlaybackDiagnostic({
+                event: 'seek_settled',
+                source: song?.source || '',
+                song_id: song?.id ? String(song.id) : '',
+                current_time: value,
+                duration: Math.max(0, Number(state.durationMs) || 0) / 1000,
+                seek_requested_ms: Math.round(requestedMs),
+                seek_applied_ms: positionMs,
+                seek_duration_ms: Math.max(0, Math.round(Number(state.durationMs) || 0)),
+                seek_position_ms: positionMs,
+                seekable: typeof state.seekable === 'boolean' ? String(state.seekable) : '',
+                media_item_type: '',
+              });
+            })
+            .catch(() => {});
+        }, 600);
       })
       .catch((error) => setNotice(`跳转进度失败：${error?.message || error}`));
   }, []);
