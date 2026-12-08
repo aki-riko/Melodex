@@ -74,6 +74,11 @@ const VolumeControl = ({
   // 滚轮回调里要读到最新音量,而原生监听只绑定一次 —— 用 ref 免得重挂。
   const volumeRef = useRef(volume);
   const onChangeRef = useRef(onVolumeChange);
+  // 拖动期间的"即时值"。父级(PlayerContext)每帧都要重渲染整棵播放器树,
+  // 受控 value 要等它提交后才回来,拖动快时会看见滑块落后于指针/回弹。
+  // 拖动中先用本地值渲染,松手后交回受控 —— 只影响手感,不改变音量语义。
+  const [dragVolume, setDragVolume] = useState(null);
+  const draggingRef = useRef(false);
 
   useEffect(() => { volumeRef.current = volume; }, [volume]);
   useEffect(() => { onChangeRef.current = onVolumeChange; }, [onVolumeChange]);
@@ -176,8 +181,26 @@ const VolumeControl = ({
   }, [open]);
 
   const effectiveVolume = muted ? 0 : clampVolume(volume);
+  // 拖动中显示本地即时值(见 dragVolume 注释),其余时候跟随 props。
+  const displayVolume = dragVolume ?? effectiveVolume;
   const tier = volumeIconTier(effectiveVolume);
-  const percentText = formatVolumePercent(effectiveVolume);
+  const percentText = formatVolumePercent(displayVolume);
+
+  // 拖动生命周期:pointerdown 开始、pointerup/cancel/lostpointercapture 结束。
+  // range 拖动自带隐式 pointer capture,指针移出面板也会把事件送回 input,
+  // 所以松手一定能收到 pointerup —— 不需要 document 级监听。
+  const handleSliderPointerDown = useCallback(() => {
+    draggingRef.current = true;
+  }, []);
+  const endSliderDrag = useCallback(() => {
+    draggingRef.current = false;
+    setDragVolume(null);
+  }, []);
+  const handleSliderChange = useCallback((event) => {
+    const next = Number(event.target.value);
+    if (draggingRef.current) setDragVolume(next);
+    onChangeRef.current?.(next);
+  }, []);
 
   return (
     <div
@@ -220,8 +243,12 @@ const VolumeControl = ({
               min={0}
               max={1}
               step={VOLUME_SLIDER_STEP}
-              value={effectiveVolume}
-              onChange={(e) => onVolumeChange(Number(e.target.value))}
+              value={displayVolume}
+              onChange={handleSliderChange}
+              onPointerDown={handleSliderPointerDown}
+              onPointerUp={endSliderDrag}
+              onPointerCancel={endSliderDrag}
+              onLostPointerCapture={endSliderDrag}
               className="volume-slider-vertical accent-primary cursor-pointer"
               aria-label="音量"
               aria-valuetext={percentText}

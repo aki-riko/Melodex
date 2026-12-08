@@ -252,4 +252,26 @@ assert.ok(
   );
 }
 
+// ---- 16. 源码契约:拖动/滚轮必须立即落到 audio,不能只等 effect ----
+//
+// 2026-12 用户报「音量进度条拖动不同步」。根因:音量只由 effect 应用,
+// 而恢复播放的淡入期间(playbackIntentRef === 'play')effect 走 startVolumeFade ——
+// 拖动是每帧一次 setVolume,每帧都把 220ms 渐变从头重启,音量于是永远落后于滑块。
+// 拖动手势是用户的直接操作,必须立即写 audio.volume 并终止淡入;
+// 但暂停淡出中('pause')不能碰 —— 那条渐变负责 audio.pause(),打断会让歌停不下来。
+{
+  const setVolumeBlock = playerSource.match(/const setVolume = useCallback\([\s\S]*?\}, \[[^\]]*\]\);/);
+  assert.ok(setVolumeBlock, '找不到 setVolume 定义(实现已改?请同步更新本断言)');
+  assert.match(
+    setVolumeBlock[0],
+    /audio\.volume\s*=\s*nv\s*;/,
+    'setVolume 必须立即写 audio.volume —— 只靠 effect 时,淡入期间的拖动会被 220ms 渐变反复重启,音量永远落后于滑块',
+  );
+  assert.match(
+    setVolumeBlock[0],
+    /playbackIntentRef\.current !== 'pause'/,
+    '暂停淡出中不得立即写音量:那条渐变负责 audio.pause(),被打断会导致暂停失效',
+  );
+}
+
 console.log('playerVolumeControl tests passed');

@@ -76,4 +76,20 @@ assert.match(css, /\.player-lyric-line\[data-active="true"\]\s*\{[^}]*transform:
 assert.match(player, /if \(!prev\) setFavPulse\(\(n\) => n \+ 1\)/, '只有"未收藏→收藏"才累加弹跳计数');
 assert.match(player, /favPulse \? 'fluent-heart-pop' : ''/, '计数为 0(换歌/刚打开)时不得挂弹跳类');
 
+// ---- 4b. 歌词必须换行,不得出现横向滚动条(2026-12 用户截图反馈) ----
+//
+// 用户截图:长英文歌词整行被切在字母中间(「Add a soundtrack to your life and p」),
+// 底部还多出一条横向滚动条。根因是 flex 子项默认 min-width:auto,长歌词把
+// overflow-y-auto 的盒子撑宽;再叠加 overflow-x 计算成 auto → 横向可滚。
+assert.match(
+  css,
+  /\.player-lyric-line\s*\{[^}]*overflow-wrap:\s*anywhere/,
+  '歌词行必须 overflow-wrap:anywhere —— break-word 不参与 min-content 计算,长串仍会把容器撑宽',
+);
+assert.match(
+  player,
+  /max-w-md min-w-0 overflow-y-auto overflow-x-hidden app-scroll/,
+  '移动端歌词容器必须 min-w-0 + overflow-x-hidden —— 否则长歌词撑宽盒子并出现横向滚动条',
+);
+
 console.log('player sheet motion tests passed');

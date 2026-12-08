@@ -997,6 +997,10 @@ select[class*="text-"] {
   opacity: 0.7;
   transform: scale(0.86);
   transform-origin: left center;
+  /* 歌词必须换行,不得撑出横向滚动条(2026-12 用户截图:长英文行整行被切)。
+     anywhere 而不是 break-word:它同时参与 min-content 计算,flex 子项才会被压缩回
+     容器宽度 —— break-word 不改变 min-content,长串仍会把容器撑宽。 */
+  overflow-wrap: anywhere;
   transition: transform var(--motion-slow) var(--ease-emphasized),
               opacity var(--motion-slow) var(--ease-standard),
               color var(--motion-base) var(--ease-standard);

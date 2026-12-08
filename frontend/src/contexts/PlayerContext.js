@@ -607,7 +607,18 @@ const WebPlayerProvider = ({ children }) => {
     const nv = Math.min(1, Math.max(0, v));
     setVolumeState(nv);
     if (nv > 0) setMuted(false); // 拖动音量自动取消静音
-  }, []);
+    // 拖动/滚轮是用户直接操作,必须**立即**落到 audio 上。
+    // 只靠下面的 effect 不够:恢复播放的淡入期间(playbackIntentRef==='play')走
+    // startVolumeFade,从当前音量用 220ms 渐变过去;拖动是每帧一次,每帧都重启
+    // 一次 220ms 渐变,音量就永远落后于滑块 —— 用户报的「拖动不同步」。
+    // 暂停淡出中('pause')不动:那条渐变负责 audio.pause(),打断会让歌停不下来。
+    const audio = audioRef.current;
+    if (audio && playbackIntentRef.current !== 'pause') {
+      if (playbackIntentRef.current === 'play') cancelPlaybackFade();
+      if (nv > 0) audio.muted = false;
+      audio.volume = nv;
+    }
+  }, [cancelPlaybackFade]);
 
   const toggleMute = useCallback(() => setMuted((m) => !m), []);
 
@@ -2782,7 +2793,9 @@ export const PlayerBar = () => {
           <div className="flex-grow flex items-center justify-center px-8 min-h-0 overflow-hidden"
             onClick={() => setShowLyric((v) => !v)}>
             {showLyric ? (
-              <div className="fade-in w-full h-full max-w-md overflow-y-auto app-scroll py-8 text-center" aria-label="歌词">
+              <div className="fade-in w-full h-full max-w-md min-w-0 overflow-y-auto overflow-x-hidden app-scroll py-8 text-center" aria-label="歌词">
+                {/* min-w-0: flex 子项默认 min-width:auto,长歌词会把盒子撑宽 → 出现横向滚动条。
+                    overflow-x-hidden: 兜底保证歌词区永不横向滚动(只纵向翻)。 */}
                 {lrc.length === 0 ? (
                   <p className="text-muted-foreground mt-10">暂无歌词</p>
                 ) : (
