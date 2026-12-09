@@ -14,11 +14,11 @@
     "hooks:install": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
-    "@capacitor/core": "8.5.2"
+    "@capacitor/core": "9.1.0"
   },
   "devDependencies": {
-    "@capacitor/android": "8.5.2",
-    "@capacitor/cli": "8.5.2",
+    "@capacitor/android": "9.1.0",
+    "@capacitor/cli": "9.1.0",
     "@tauri-apps/cli": "2.10.1"
   }
 }
