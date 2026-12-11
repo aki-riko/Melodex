@@ -1692,6 +1692,43 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 - **持久化偏好均按设备**(localStorage,不跨设备):音量/播放模式/进度。要跨设备需挪后端 user_prefs。
 - **SW 自动更新**:vite-plugin-pwa `registerType:autoUpdate` + workbox `skipWaiting/clientsClaim/cleanupOutdatedCaches`,新部署 SW 立即接管,用户无需手动清缓存(此前漏配致"刷新还是旧 bundle")。
 
+## 安卓原生 seek 被静默丢弃:Content-Range 兜底(2026-12-12)
+
+用户报「拖动后音频原地不动」。用音频指纹 + 两台真机对照 + media3 字节码定位:
+
+| | PKG110 / Android 17 | V2055A / Android 14 |
+|---|---|---|
+| 版本 | 0.2.4 | 0.2.4(同代码) |
+| 流路径 | 本地副本(同一首) | 本地副本(同一首) |
+| `seekable` | true | **false** |
+| `seek_req → applied` | 94000 → 94000 | 69500 → 3834(只是播放前进) |
+| 后端 Range 重开 | 有(206) | **无** |
+
+**机制(不是推测)**:
+
+- media3 1.11.1 的 `MediaControllerImplBase.seekTo(long)` 在
+  `COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM` 不可用时**直接静默 return**;该命令只在
+  `ExoPlayer.isCurrentMediaItemSeekable()` 为 true 时下发(`Util.getAvailableCommands`)。
+  所以 JS 看到的是 promise 正常 resolve,`seek_requested` 日志也「成功」——但不代表跳了。
+- `seek_dur_ms` 已知(FLAC `total_samples` 正常)却 `seekable=false`,按
+  `FlacExtractor.getSeekMap` 只可能是 **`inputLength == -1`**:V2055A 的网络栈把
+  `Content-Length` 弄丢了(`ae=identity`,已排除透明 gzip)。
+
+**修复**:`backend/internal/web` 对 **Dalvik(ExoPlayer)** 的 **200 全量**流响应补
+`Content-Range: bytes 0-<n-1>/<n>`。ExoPlayer 的 `HttpUtil.getContentLength(CL, CR)`
+会从 total 里拿回长度。覆盖本地副本(`http.ServeContent`)、在线 Range 全量
+(`writeProviderRange`)、流缓存、soda 四条路径;**浏览器请求不加、206 分段不覆盖**,
+Web/PWA 行为不变。门禁:`TestServerCopyStreamCarriesContentLengthAndRanges`
+(Dalvik UA 必须带 Content-Range / 浏览器不得带 / 206 仍为正确区间)。
+
+**复验(同一台 V2055A)**:`seekable=true`,`84500→84500`、`51500→51500`,
+后端出现 `bytes=17790918-` 等 206 重开,音频跟随跳转。
+
+**顺带修的**:上游 Range 探测失败时原实现静默回退直连代理,响应可能是无长度的
+chunked;现在 `[stream-range] probe failed` 会记录失败原因(status/content-range),
+并用 `data/cache/streams` 本地缓存兜底(Range 探测失败且 `stream=1` 时先整首落盘,
+再用 `ServeContent`)——同样保证 CL + 206。首次播放会多等一次完整下载(通常 2~4 秒)。
+
 ## 测试与验证纪律(重要)
 
 - 后端改动:`go build ./cmd/melodex` + `go test ./internal/web/ ./core/ ./internal/provider/...`,**零回归**才提交。
