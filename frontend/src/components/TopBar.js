@@ -16,13 +16,16 @@ import {
   useSearchSuggestions,
 } from './SearchSuggestions.js';
 
-// 主区顶部:搜索框。
+// 主区顶部:当前列表的搜索框。
 //
-// 两条路径(2026-11 按用户反馈明确化):
-//   ① **当前页面有列表** → 先筛这个列表(就地过滤,不发请求、不跳页)。
-//      用户原话:「其他页面的搜索不应该是这样的,应该对应当前歌单的搜索才对」。
-//      回车 = 只筛本页;输入即筛(边打边缩)。非要全网搜时,下拉底部有显式入口。
-//   ② 页面没有列表(首页/设置/找歌页本身) → 跳「找歌」做全网搜索(原行为)。
+// ★ 2026-12(用户报「搜索跳转还非常魔怔,有的地方不应该有搜索框比如首页」):
+//   只在这一页**注册了列表过滤器**时渲染(我的歌单 / 最近播放 / 已下载 / 离线音乐)。
+//   首页、设置、帮助、找歌页本身等没有可筛列表的页面**一律不渲染** ——
+//   以前这些页面上的这个框按回车会整页跳到「找歌」,而歌单页里同样的操作是就地筛选;
+//   同一个控件两种行为,就是"跳转很魔怔"的来源。全网搜索回到「找歌」自己的搜索框。
+//   现在它只做一件事:筛当前页面的列表;下拉里那条「全网搜」是全站唯一的外跳入口。
+//
+// 页面注册过滤器的方式见 contexts/pageSearchFilter.js / hooks/useSongFilter.js。
 //
 // 其它历史修正:
 //  · 下拉建议此前只有 role="listbox"/"option" 却没有键盘导航与 aria-activedescendant,
@@ -44,8 +47,11 @@ export default memo(function TopBar({ currentSection: _currentSection, onNavigat
   const live = pageFilterActive ? pageFilter.readLive?.() : null;
   const filterPlaceholder = live?.placeholder || '搜索当前列表…';
 
+  // 搜索历史只服务于"没有页面过滤器时的全网搜索下拉"。
+  // 现在搜索框只在有过滤器的页面出现,那条下拉已经不可达 —— 别在用户聚焦
+  // 「当前列表」搜索框时白打一次 GET /music/search_history。
   const history = useQuery(['search-history'], getSearchHistory, {
-    enabled: open,
+    enabled: open && !pageFilterActive,
     refetchOnWindowFocus: false,
     staleTime: 60 * 1000,
   });
@@ -74,12 +80,26 @@ export default memo(function TopBar({ currentSection: _currentSection, onNavigat
     icon: Clock,
   })), [historyItems]);
 
-  // 边打边筛：只有"当前页过滤"模式才这么干（它是纯本地计算，不会打后端）。
-  // 全网搜索模式下输入不发请求，必须回车/点建议才搜 —— 否则每敲一个字就搜全网。
+  // 边打边筛(纯本地计算,不会打后端)。
+  // ★ 页面过滤器换实例(= 切到了另一页 / 另一张歌单)时,先把上一页残留的过滤词清掉。
+  //   真实缺陷(2026-12,用户报「搜索跳转还非常魔怔」):输入框 state 挂在常驻的 TopBar 上,
+  //   不随页面卸载;而过滤词在各页面自己的 state 里。于是从「我的歌单」筛着「晴天」
+  //   切到另一个歌单时,框里还是「晴天」,这里又会把它套到新歌单上 ——
+  //   新歌单"一打开就是空的",看着就像搜索状态乱跳。
+  const lastFilterRef = useRef(pageFilter);
   useEffect(() => {
+    if (lastFilterRef.current !== pageFilter) {
+      lastFilterRef.current = pageFilter;
+      setKw('');
+      setActiveIndex(-1);
+      setOpen(false);
+      // 新页面的过滤词也要归零(它自己的 state 通常是空的,这里只是兜底)。
+      if (pageFilterActive) pageFilter.onSearch?.('');
+      return;
+    }
     if (!pageFilterActive) return;
     pageFilter.onSearch?.(query);
-  }, [pageFilterActive, pageFilter, query]);
+  }, [pageFilter, pageFilterActive, query]);
 
   // 下拉总项数:
   //   页面过滤模式 = 补全条数(空则 1 条"全网搜")+ 1 条"全网搜"入口
@@ -141,10 +161,14 @@ export default memo(function TopBar({ currentSection: _currentSection, onNavigat
     }
     if (decision.action === 'pick') {
       if (pageFilterActive) {
-        // 页面过滤模式的下拉只有两类项：补全词条 与 末尾的「全网搜」。
-        // 补全词条直接拿来筛本页；全网搜那条（index === suggestionTerms.length）才跳页。
+        // 页面过滤模式的下拉只有两类项:补全词条 与 末尾的「全网搜」。
+        // 补全词条直接拿来筛本页;「全网搜」那条(下标 = 补全条数)才跳页。
+        // ★ 补全在过滤模式里是关闭的(numberOfTerms 恒为 0),所以高亮「全网搜」
+        //   再按回车是**唯一**的键盘外跳路径 —— 以前这里只取补全词条,取不到就
+        //   什么都不做,表现为"高亮着按回车没反应"(鼠标点才有用)。
         const term = suggestionTerms[activeIndex];
         if (term) runSearch(term.name);
+        else if (activeIndex === suggestionTerms.length) runGlobalSearch(query);
       } else if (query) {
         // 0 号是「搜索当前词」，其余是补全项 —— 与找歌页共用同一套取词规则。
         runSearch(pickSuggestionName({ query, terms: suggestionTerms, activeIndex }));
@@ -154,6 +178,29 @@ export default memo(function TopBar({ currentSection: _currentSection, onNavigat
       }
     }
   };
+
+  // ★ 没有「当前列表」可筛的页面不渲染搜索框(2026-12,用户报
+  //   「有的地方不应该有搜索框比如首页」)。此前每页都有这个框:首页/设置里
+  //   按回车会整页跳到「找歌」,歌单页里却是就地筛选 —— 同一个控件两种行为。
+  //   现在它只做一件事:筛当前页列表;全网搜索回到「找歌」自己的搜索框。
+  //
+  // 移动端仍保留一条只有 logo 的窄栏:它承担 --safe-top(否则页面内容会顶到
+  // 安卓状态栏下面,见下面 .safe-top-bar 的注释);桌面端有 Sidebar 承担品牌,
+  // 不需要一条空白横栏,所以 lg:hidden。
+  if (!pageFilterActive) {
+    return (
+      <div className="safe-top-bar sticky top-0 z-nav flex items-center border-b border-border surface-bar px-4 py-3 lg:hidden">
+        <a
+          href="#home"
+          onClick={(e) => { e.preventDefault(); onNavigate('Home'); }}
+          className="type-title text-primary"
+          aria-label="Melodex 首页"
+        >
+          M<span className="text-foreground">dx</span>
+        </a>
+      </div>
+    );
+  }
 
   return (
     // ★ 2026-11-26 顶部/左右安全区：此前**完全没处理**，只有全屏播放页用了

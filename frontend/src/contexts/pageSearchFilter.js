@@ -22,7 +22,7 @@
 // 所以这里用 ref 持有最新 descriptor，只把**稳定的**包装对象放进 state；
 // 实时数据（count/placeholder）在 TopBar 里通过 readLive() 现取。
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 const PageSearchFilterContext = createContext(null);
 
@@ -92,7 +92,12 @@ export function useRegisterPageSearchFilter(descriptor) {
     // enabled 只在"有没有过滤器"切换时变，descriptor 的内容变化不重注册。
   }, [enabled]);
 
-  useEffect(() => {
+  // ★ 必须 useLayoutEffect(2026-12):顶部搜索框现在**只在该页注册了过滤器时渲染**,
+  //   注册若放在 useEffect 里,进入「我的歌单」会先按"没有搜索框"布局画一帧,
+  //   再把顶栏插进去 —— 桌面端内容被向下顶 ~57px,每切一次列表页抖一下。
+  //   layout effect 在浏览器绘制前同步完成注册,用户只看到最终布局。
+  //   (本应用是纯客户端 Vite 构建,不存在 SSR 下 useLayoutEffect 的警告。)
+  useLayoutEffect(() => {
     if (!setRegistered) return undefined;
     setRegistered(stable);
     return () => setRegistered((current) => (current === stable ? null : current));
