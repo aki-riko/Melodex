@@ -490,4 +490,49 @@ assert.match(
   '找歌页的返回层必须 active: suggestEnabled（真的可见），不能是 suggestOpen',
 );
 
+// ---------- ⑤ 两处搜索框必须是同一副长相 ----------
+//
+// ★ 用户 2026-12 报「现在的搜索框乱七八糟的」：顶栏与找歌页当时是两个完全不同的控件
+//   （顶栏是灰底圆角无边框，找歌页走 ui/Input 的白底边框卡片 + text-sm），
+//   而找歌页上这两个框同时存在（顶栏一个、页面一个），并排看就是两副长相。
+//   外观现在收在 ui/searchField.js，两个调用方都必须用它，不允许再各自手写一串类。
+
+const stripComments = (source) => source
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/\/\/[^\n]*/g, '');
+
+const searchFieldSrc = read('src/ui/searchField.js');
+assert.match(searchFieldSrc, /export const SEARCH_FIELD_INPUT_CLASS/, '搜索框外观必须只有一处定义');
+assert.match(searchFieldSrc, /export const SEARCH_FIELD_ICON_CLASS/, '放大镜定位必须与输入框一起定义');
+assert.match(searchFieldSrc, /rounded-control/, '搜索框圆角必须走 rounded-control 令牌');
+assert.match(searchFieldSrc, /type-body/, '搜索框文字必须用 type-body（不得混 text-sm：两套 14px 行高）');
+assert.match(searchFieldSrc, /pl-9/, '输入框必须为左侧放大镜留出内边距');
+
+for (const caller of CALLERS) {
+  const src = read(caller.file);
+  assert.match(src, /from '\.\.\/ui\/searchField'/, `${caller.name}必须使用共用的搜索框外观`);
+  assert.match(src, /SEARCH_FIELD_INPUT_CLASS/, `${caller.name}的输入框必须用共用外观类（不要再手写 bg-/rounded- 组合）`);
+  assert.match(src, /SEARCH_FIELD_ICON_CLASS/, `${caller.name}的放大镜必须用共用定位类`);
+  // 反向断言：不得再各自手写整套外观，否则"统一"会被悄悄改回去。
+  assert.doesNotMatch(
+    stripComments(src),
+    /rounded-control bg-secondary py-2 pl-9/,
+    `${caller.name} 不得再手写搜索框外观（应引用 ui/searchField）`,
+  );
+}
+
+// 找歌页的搜索行不得再回到「输入框保底 12rem + 三个按钮挤一行」的老样子：
+// 320~360px 宽度下放不下，按钮会换行，清缓存单独掉到第二行最左边。
+const downloadStripped = stripComments(read('src/components/Download.js'));
+assert.doesNotMatch(
+  downloadStripped,
+  /min-w-\[12rem\]/,
+  '找歌页搜索框不得再用 min-w-[12rem]（窄屏会挤成两行）',
+);
+assert.match(
+  downloadStripped,
+  /className="relative min-w-0 flex-1"/,
+  '找歌页搜索框必须用 min-w-0 flex-1（可随窄屏收缩，保证一行放得下）',
+);
+
 console.log('search suggestion & page filter tests passed');

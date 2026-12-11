@@ -17,7 +17,6 @@ import {
   Mic,
   Music,
   Play,
-  RotateCw,
   Search,
   Square,
   X,
@@ -45,8 +44,8 @@ import { mergeCollections } from '../utils/searchCollections.mjs';
 import { availableResultTabs, resolveResultTab } from '../utils/resultTabs.mjs';
 import { sourceLabel } from '../utils/sourceLabels';
 import Button from '../ui/Button';
-import { Input } from '../ui/Input';
 import { PageHeader, SectionHeader } from '../ui/Card';
+import { SEARCH_FIELD_ICON_CLASS, SEARCH_FIELD_INPUT_CLASS } from '../ui/searchField';
 import Segmented from '../ui/Segmented';
 import StatusLine from '../ui/StatusLine';
 import ScrollRow from '../ui/ScrollRow';
@@ -906,12 +905,20 @@ const SearchPane = ({
 
   return (
     <div>
-      {/* 搜索表单:输入框 + 识曲 + 搜索,一行完成 */}
+      {/* 搜索表单:一个搜索框 + 识曲 + 搜索,固定一行,窄屏也不换行。
+          ★ 2026-12 重做(用户报「现在的搜索框乱七八糟的」):
+            ① 输入框改用顶栏同款外观(ui/searchField),两处不再两副长相;
+            ② 原来这里挤了四个控件(输入 / 识曲 / 搜索 / 清缓存),手机上换行后
+               「清缓存」单独掉到下一行最左边,像一排散落的按钮。现在主行只留
+               「输入 + 识曲 + 搜索」;清理缓存是低频维护动作,挪到结果状态行右侧,
+               有搜索词时才出现,不再和主动作抢位置;
+            ③ 输入框用 `min-w-0` 而不是 `min-w-[12rem]`:后者在 320~360px 宽度下
+               放不下三个控件,必然把按钮挤到第二行。 */}
       <form onSubmit={(e) => { setAutoPlayQuery(''); closeSuggest(); onSubmit(e); }} className="mb-3" role="search">
-        <div className="flex flex-wrap items-center gap-2">
-          <div ref={suggestRootRef} className="relative min-w-[12rem] flex-1">
-            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <Input
+        <div className="flex items-center gap-2">
+          <div ref={suggestRootRef} className="relative min-w-0 flex-1">
+            <Search size={18} className={SEARCH_FIELD_ICON_CLASS} aria-hidden="true" />
+            <input
               type="search"
               value={keyword}
               onChange={(e) => {
@@ -960,7 +967,7 @@ const SearchPane = ({
               aria-autocomplete="list"
               aria-activedescendant={suggestActive >= 0 ? `download-search-opt-${suggestActive}` : undefined}
               enterKeyHint="search"
-              className="pl-9"
+              className={SEARCH_FIELD_INPUT_CLASS}
             />
             {suggestEnabled && (
               <SearchSuggestionList
@@ -984,22 +991,14 @@ const SearchPane = ({
             disabled={recognition.phase === 'uploading'}
             aria-label={recognitionDisabled ? '听歌识曲未启用' : recognition.phase === 'recording' ? '停止录音并识别' : '听歌识曲'}
             title={recognitionDisabled ? '听歌识曲未启用' : recognition.phase === 'recording' ? '停止录音并识别' : '听歌识曲'}
-            className={recognition.phase === 'recording' ? 'border-destructive text-destructive-text' : ''}
+            className={cn(
+              'flex-shrink-0',
+              recognition.phase === 'recording' ? 'border-destructive text-destructive-text' : '',
+            )}
           >
             {recognition.phase === 'recording' ? <Square size={16} fill="currentColor" /> : <Mic size={18} />}
           </Button>
-          <Button type="submit" variant="primary" size="lg">搜索</Button>
-          <Button
-            variant="ghost"
-            size="lg"
-            iconOnly
-            onClick={handleClearSearchCache}
-            disabled={!clearCacheKeyword || clearingSearchCache || state.isLoading}
-            aria-label="清理搜索缓存并重新搜索"
-            title={clearCacheKeyword ? `清理「${clearCacheKeyword}」的缓存并重搜` : '输入关键词后可清理缓存'}
-          >
-            <RotateCw size={16} className={clearingSearchCache ? 'animate-spin' : ''} />
-          </Button>
+          <Button type="submit" variant="primary" size="lg" className="flex-shrink-0">搜索</Button>
         </div>
       </form>
 
@@ -1023,12 +1022,32 @@ const SearchPane = ({
         />
       )}
 
-      {/* 状态区:最多两行,错误才带边框 */}
-      {banner && (
-        <StatusLine tone={banner.tone} layout="banner" className="mb-3">{banner.text}</StatusLine>
-      )}
-      {!banner && inlineStatus && (
-        <StatusLine loading={inlineStatus.loading} className="mb-1">{inlineStatus.text}</StatusLine>
+      {/* 状态区:一行内解决。左侧是搜索状态(只有阻断性错误才带边框),
+          右侧是低频的「清理缓存重搜」—— 搜索过之后才出现,不再常驻在主动作旁边。
+          它原来是一个只有刷新图标的图标按钮,和「搜索」并排,容易被当成"重新搜索"。 */}
+      {(banner || inlineStatus || (query && clearCacheKeyword)) && (
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="min-w-0 flex-1">
+            {banner ? (
+              <StatusLine tone={banner.tone} layout="banner">{banner.text}</StatusLine>
+            ) : inlineStatus ? (
+              <StatusLine loading={inlineStatus.loading}>{inlineStatus.text}</StatusLine>
+            ) : null}
+          </div>
+          {query && clearCacheKeyword && (
+            <Button
+              variant="link"
+              size="sm"
+              onClick={handleClearSearchCache}
+              loading={clearingSearchCache}
+              disabled={state.isLoading}
+              title={`清理「${clearCacheKeyword}」的缓存并重搜`}
+              className="flex-shrink-0"
+            >
+              清理缓存重搜
+            </Button>
+          )}
+        </div>
       )}
       {pendingSources.length > 0 && (
         <StatusLine tone="neutral" className="mb-3">

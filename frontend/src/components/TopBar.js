@@ -4,6 +4,7 @@ import { Clock, Globe2, Search } from 'lucide-react';
 import { requestDownloadSearch } from '../services/downloadBus';
 import { getSearchHistory } from '../services/musicdl';
 import { cn } from '../ui/cn';
+import { SEARCH_FIELD_ICON_CLASS, SEARCH_FIELD_INPUT_CLASS } from '../ui/searchField';
 import { useBackLayer } from '../contexts/backNavigation.js';
 import { usePageSearchFilter } from '../contexts/pageSearchFilter.js';
 import {
@@ -191,7 +192,7 @@ export default memo(function TopBar({ currentSection: _currentSection, onNavigat
         >
           <Search
             size={18}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+            className={SEARCH_FIELD_ICON_CLASS}
             aria-hidden="true"
           />
           <input
@@ -205,7 +206,7 @@ export default memo(function TopBar({ currentSection: _currentSection, onNavigat
               if (!rootRef.current?.contains(document.activeElement)) closeMenu();
             }, 100)}
             placeholder={pageFilterActive ? filterPlaceholder : '搜索歌曲、歌手…'}
-            className="min-h-touch w-full rounded-control bg-secondary py-2 pl-9 pr-3 type-body text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-primary"
+            className={SEARCH_FIELD_INPUT_CLASS}
             aria-label={pageFilterActive ? '搜索当前列表' : '全局搜索'}
             role="combobox"
             aria-expanded={open}
