@@ -170,6 +170,28 @@ const makeHistory = () => {
 }
 
 {
+  // ★ 浮层开着时发生了站内跳转:回收哨兵不得 back()
+  //
+  // 真实复现(2026-12,用户报「搜索跳转还非常魔怔」):在「已下载」顶栏输入词,
+  // 下拉里点「全网搜」→ 先 pushRouteEntry(#download),再关下拉回收哨兵。
+  // 旧实现无条件 back(),于是浏览器从 #download 退回哨兵那条旧地址(#local),
+  // 页面闪一下又回到原页 —— 跳转像"没生效/乱跳"。
+  const history = makeHistory();
+  let layers = 1;
+  const guard = createHistoryBackGuard({
+    history, location: { href: '/x' }, hasLayers: () => layers > 0, onBack: () => 'handled',
+  });
+  guard.sync();
+  assert.equal(history.index(), 1, '开层 = 压一条哨兵');
+  history.pushState({ melodexRouteDepth: 1 }); // 模拟 pushRouteEntry 跳到新页面
+  assert.equal(history.index(), 2);
+  layers = 0;
+  guard.sync(); // 回收哨兵
+  assert.equal(guard.isIgnoring(), false, '当前条目不是哨兵时不得 back（会把刚跳到的页面撤回去）');
+  assert.equal(history.index(), 2, '新页面必须留在历史栈顶');
+}
+
+{
   // blocked 也必须重新上膛
   const history = makeHistory();
   const guard = createHistoryBackGuard({

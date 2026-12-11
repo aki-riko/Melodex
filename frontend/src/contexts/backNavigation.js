@@ -21,6 +21,9 @@ export const isNativeAndroid = (capacitor = Capacitor) => Boolean(
 );
 
 export const BACK_SENTINEL = 'melodexBackLayer';
+// 每压一次哨兵打一个令牌。回收时要确认"当前条目还是不是自己压的那条" ——
+// 见 createHistoryBackGuard.disarm 的说明。
+const BACK_SENTINEL_TOKEN = 'melodexBackLayerToken';
 
 export const sentinelState = () => ({ [BACK_SENTINEL]: true });
 
@@ -48,19 +51,32 @@ export const createHistoryBackGuard = ({
   onRouteBack = () => false,
 } = {}) => {
   let armed = false;
+  let armedToken = 0;
   // 主动 back() 回收哨兵时,浏览器可能延迟到下一帧才派发 popstate。
   // 用计数而不是布尔,避免"回收 → 立刻又上膛"时把上膛后的那次真实 pop 吞掉。
   let pendingIgnore = 0;
 
   const arm = () => {
     if (armed || !history?.pushState) return;
-    history.pushState(sentinelState(), '', location?.href);
+    armedToken += 1;
+    history.pushState(
+      { ...sentinelState(), [BACK_SENTINEL_TOKEN]: armedToken },
+      '',
+      location?.href,
+    );
     armed = true;
   };
 
   const disarm = () => {
     if (!armed) return;
     armed = false;
+    // ★ 当前条目已经不是自己压的那条哨兵时,绝不能 back()。
+    //   真实场景(2026-12,用户报「搜索跳转还非常魔怔」):搜索下拉开着时点
+    //   「全网搜」,导航先 push 了一条新路由条目(#download),随后下拉关闭触发
+    //   回收;此时 back() 会落在哨兵那条旧地址上,把用户从刚跳到的页面拽回去 ——
+    //   hash 闪一下 #download 又回到 #local,看起来就是"跳转乱跳"。
+    //   哨兵留在上一级即可:用户以后按返回正好回到打开下拉时的那一页。
+    if (history?.state?.[BACK_SENTINEL_TOKEN] !== armedToken) return;
     pendingIgnore += 1;
     history.back();
   };
