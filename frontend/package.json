@@ -58,14 +58,14 @@
     "test:wake": "node scripts/appWakePolicy.test.mjs && node scripts/swForceReload.test.mjs && node scripts/pwaUpdatePolicy.test.mjs",
     "test:back": "node scripts/backLayers.test.mjs && node scripts/morePage.test.mjs && node scripts/routeHistory.test.mjs",
     "test:startup-timeline": "node scripts/playerStartupTimeline.test.mjs",
-    "test:player": "node scripts/playerQueue.test.mjs && node scripts/playerStartupTimeline.test.mjs && node scripts/playerPrefetch.test.mjs && node scripts/playerPauseRecovery.test.mjs && node scripts/playerMediaSource.test.mjs && node scripts/playerDesktopLyrics.test.mjs && node scripts/playerLyricsClock.test.mjs && node scripts/playerLyrics.test.mjs && node scripts/playerSheetMotion.test.mjs && node scripts/playerStage.test.mjs && node scripts/playerStageRender.test.mjs && node scripts/playerMiniSwipe.test.mjs && node scripts/audioProbe.test.mjs && node scripts/nativePlayback.test.mjs && node scripts/playerChorus.test.mjs && node scripts/playerChorusE2E.mjs && node scripts/playerSleepTimer.test.mjs && node scripts/playerScrub.test.mjs && node scripts/playerVolumeControl.test.mjs",
+    "test:player": "node scripts/playerQueue.test.mjs && node scripts/playerStartupTimeline.test.mjs && node scripts/playerPrefetch.test.mjs && node scripts/playerPauseRecovery.test.mjs && node scripts/playerMediaSource.test.mjs && node scripts/playerDesktopLyrics.test.mjs && node scripts/playerLyricsClock.test.mjs && node scripts/playerLyrics.test.mjs && node scripts/playerSheetMotion.test.mjs && node scripts/playerStage.test.mjs && node scripts/playerStageRender.test.mjs && node scripts/playerMiniSwipe.test.mjs && node scripts/audioProbe.test.mjs && node scripts/nativePlayback.test.mjs && node scripts/playerChorus.test.mjs && node scripts/playerChorusE2E.mjs && node scripts/playerSleepTimer.test.mjs && node scripts/playerScrub.test.mjs && node scripts/playerVolumeControl.test.mjs && node scripts/playSequence.test.mjs",
     "test:downloads": "node scripts/serverDownloads.test.mjs",
     "test:offline": "node scripts/offlineCacheKey.test.mjs",
     "test:collection-route": "node scripts/collectionRoute.test.mjs",
     "test:desktop-shell": "node scripts/desktopShell.test.mjs",
     "test:shell-commands": "node ../desktop/scripts/shellCommandManifest.test.mjs",
     "test:desktop-lyrics": "node ../desktop/ui/lyricsSettings.test.mjs && node ../desktop/ui/lyricsCore.test.mjs && node ../desktop/ui/desktopLyrics.runtime.test.mjs && node scripts/desktopLyricsSettingsToggle.test.mjs && node scripts/switchContrast.test.mjs",
-    "test:favorites": "node scripts/favoriteSync.test.mjs && node scripts/favoriteBatchHearts.test.mjs",
+    "test:favorites": "node scripts/favoriteSync.test.mjs && node scripts/favoriteBatchHearts.test.mjs && node scripts/favoriteDownloadDedup.test.mjs",
     "test:credential": "node scripts/credentialExpiry.test.mjs",
     "test:playback-reason": "node scripts/playbackReason.test.mjs",
     "test:theme": "node scripts/themeContract.test.mjs && node scripts/themeContrast.test.mjs && node scripts/fluentMotion.test.mjs && node scripts/nativeBarTheme.test.mjs",
@@ -80,7 +80,9 @@
     "test:provider-contract": "node scripts/playerProviderContract.test.mjs",
     "test:lyric-single-source": "node scripts/lyricDialogSingleSource.test.mjs",
     "test:row-listeners": "node scripts/rowListenerBudget.test.mjs",
-    "mutate:position-save": "node ../desktop/ui/mutatePositionSave.mjs"
+    "mutate:position-save": "node ../desktop/ui/mutatePositionSave.mjs",
+    "test:favorite-dedup": "node scripts/favoriteDownloadDedup.test.mjs",
+    "test:play-sequence": "node scripts/playSequence.test.mjs"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.2.0",

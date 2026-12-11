@@ -32,6 +32,7 @@ import {
 import { useCollections } from '../contexts/CollectionsContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useServerDownloads } from '../contexts/ServerDownloadsContext';
+import { favoriteNeedsServerSave } from '../contexts/playerAutoDownload';
 import { useFeedback } from '../contexts/FeedbackContext';
 import { useInViewport } from '../hooks/useInViewport';
 import { sourceLabel, sourceShortLabel } from '../utils/sourceLabels';
@@ -424,9 +425,11 @@ const SongRow = ({
       setFavorited(next);
       publishFavoriteChange({ song: rowSong, userId, favorited: next });
       onFavoriteChange?.(rowSong, next);
-      if (next && rowSong.source !== 'local') {
-        // 收藏即静默存到服务器(与"加歌单即下载"一致);失败只在控制台留痕,
-        // 因为用户主动作是"收藏",不该被下载失败打断。
+      // 收藏即静默存到服务器(与"加歌单即下载"一致);失败只在控制台留痕,
+      // 因为用户主动作是"收藏",不该被下载失败打断。
+      // 但服务器上已有的副本不再重下 —— 2026-12-12 实测:收藏一首正在播放、
+      // 已命中 server-copy 的歌会重拉 18MB、耗时 22.9 秒。
+      if (next && rowSong.source !== 'local' && favoriteNeedsServerSave(rowSong, downloadedCopy)) {
         saveToServer(rowSong)
           .then((r) => { if (serverSaveSucceeded(r)) setDlState('done'); })
           .catch(() => {});

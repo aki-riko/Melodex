@@ -129,6 +129,20 @@ export const shouldAutoDownloadOnPlay = (song, downloadedCopy, storage = globalT
   autoDownloadOnPlayPlan(song, downloadedCopy, storage).download
 );
 
+// 收藏(加入「我喜欢」)时的静默缓存决策。
+//
+// 收藏的既有语义是「收藏即缓存到服务器」,并且**不受** melodex_auto_download_on_play
+// 开关约束(那是播放时的偏好,收藏是用户主动动作)——所以这里不能复用
+// shouldAutoDownloadOnPlay,否则关掉自动下载的人收藏后不再缓存,属于行为改变。
+//
+// 唯一要避免的是把**已经在服务器上**的歌再下载一遍。2026-12-12 真机日志:
+// 收藏一首正在播放、流请求已经命中 server-copy 的歌,后端仍花 22.9 秒从网易
+// 重拉 18MB 并重写文件,与随后的切歌卡顿完全重合。
+export const favoriteNeedsServerSave = (song, downloadedCopy) => {
+  if (!song) return false;
+  return !resolveDownloadedCopy(song, downloadedCopy).downloaded;
+};
+
 // 自动下载失败后是否还允许下次播放重试。
 // 音质升级失败必须放弃本次会话(否则每次播放都会重写同一份文件);
 // 首次下载失败保留原有重试语义(可能只是临时网络错误)。

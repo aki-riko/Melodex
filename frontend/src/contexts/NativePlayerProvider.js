@@ -5,6 +5,7 @@ import { songIdentityKey } from '../utils/songIdentity.js';
 import { useAuth } from './AuthContext.js';
 import { useServerDownloads } from './ServerDownloadsContext.js';
 import { autoDownloadOnPlayPlan, retainAutoDownloadAttempt } from './playerAutoDownload.js';
+import { createPlaySequencer } from './playSequence.js';
 import { nextPlaybackMode } from './playerQueue.js';
 import {
   createSleepTimer,
@@ -63,6 +64,9 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
   // 启动耗时只上报一次(见 applyNativeState 末尾),用 ref 防重复。
   const startupReportedRef = useRef(false);
   const queueRef = useRef([]);
+  // 连点切歌守卫(见 playSequence.js):只有最后一次点歌的异步调用能推进播放。
+  const playSequenceRef = useRef(null);
+  if (!playSequenceRef.current) playSequenceRef.current = createPlaySequencer();
   const nowPlayingRef = useRef(null);
   const modeRef = useRef(mode);
   const volumeRef = useRef(volume);
@@ -299,6 +303,7 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
   }, [applyNativeState, setNativeQueue, userId]);
 
   const play = useCallback(async (song, list = []) => {
+    const token = playSequenceRef.current.begin();
     const target = normalizeSong(song);
     const nextQueue = (Array.isArray(list) && list.length ? list : [target]).map(normalizeSong);
     const targetKey = songIdentityKey(target);
@@ -310,8 +315,12 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
     setNotice('');
     try {
       await setNativeQueue(nextQueue, startIndex, 0);
+      // 连点切歌:更晚的点歌已经发出时,旧调用不再补发 play,也不再用旧错误
+      // 覆盖新请求的界面状态(见 playSequence.js 的真实日志依据)。
+      if (!playSequenceRef.current.isLatest(token)) return;
       await NativePlayback.play();
     } catch (error) {
+      if (!playSequenceRef.current.isLatest(token)) return;
       setIsPaused(true);
       setNotice(`原生播放失败：${error?.message || error}`);
     }

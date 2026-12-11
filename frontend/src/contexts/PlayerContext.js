@@ -22,7 +22,7 @@ import {
   saveStopAfterTrackPreference,
   shouldStopAtTrackEnd,
 } from './playerSleepTimer.js';
-import { autoDownloadOnPlayPlan, retainAutoDownloadAttempt } from './playerAutoDownload.js';
+import { autoDownloadOnPlayPlan, favoriteNeedsServerSave, retainAutoDownloadAttempt } from './playerAutoDownload.js';
 import { attachDesktopShellBridge, attachLyricsCommandBridge, isDesktopShell, pushLyricsState } from '../platform/desktopShell.js';
 import {
   attachLyricsSettingsBridge,
@@ -2045,7 +2045,9 @@ export const PlayerBar = () => {
       setFavorited(f);
       publishFavoriteChange({ song: nowPlaying, userId: favUserId, favorited: f });
       // 收藏(加入「我喜欢」)时后台静默下载到 NAS,与"加歌单即下载"一致;取消收藏不下载。
-      if (f) saveToServer(nowPlaying).catch(() => {});
+      // 服务器上已有的副本不再重下(2026-12-12 实测:已命中 server-copy 的歌
+      // 收藏后仍重拉 18MB、耗时 22.9 秒,与切歌卡顿重合)。
+      if (f && favoriteNeedsServerSave(nowPlaying, downloadedCopy)) saveToServer(nowPlaying).catch(() => {});
     } catch {
       setFavorited(prev); // 失败回滚
       // 回滚也必须广播:列表已按乐观结果把歌摘掉了,不还回去就变成了"歌被吞了"。
