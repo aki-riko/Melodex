@@ -107,7 +107,7 @@ check('清搜索缓存包含 playlist 类型', () => {
   );
 });
 
-check('歌单/专辑卡片共用一套组件且宽度走 mediaCard', () => {
+check('歌单/专辑共用一套组件且为单列行平铺', () => {
   const playlistRow = read('src/components/SearchPlaylistRow.js');
   const albumRow = read('src/components/SearchAlbumRow.js');
   const collectionRow = read('src/components/SearchCollectionRow.js');
@@ -115,22 +115,28 @@ check('歌单/专辑卡片共用一套组件且宽度走 mediaCard', () => {
   assert.match(playlistRow, /title="匹配到的歌单"/);
   assert.match(albumRow, /SearchCollectionRow/, '专辑区也应复用 SearchCollectionRow');
   assert.match(albumRow, /sectionId="search-albums"/);
+  // 2026-12 用户要求「专辑和歌单改成和单曲一样平铺」,口径确认为**单列行**:
+  // 40×40 封面 + 标题 + 来源/曲目数,与歌曲行同一套视觉语言;全量展示。
+  // (中间曾短暂实现过自适应网格,用户明确要单列行,门禁锁定单列。)
   assert.match(
     collectionRow,
-    /mediaCardClass\(MEDIA_CARD_GRID_WIDTH\)/,
-    '专辑/歌单卡片必须走 ui/mediaCard 的网格宽度(2026-12 改为竖向平铺)',
+    /grid w-full grid-cols-\[minmax\(0,1fr\)_auto\]/,
+    '专辑/歌单必须为单列行(与歌曲行同款列表),不再是网格卡片',
   );
-  // 2026-12 用户要求「专辑和歌单改成和单曲一样平铺」:
-  // 竖向自适应网格、全量展示;旧实现是横向轮播且只显示前 12 张。
   assert.match(
     collectionRow,
-    /grid grid-cols-2[^'"]*sm:grid-cols-3[^'"]*md:grid-cols-4[^'"]*lg:grid-cols-5/,
-    '专辑/歌单必须平铺为竖向自适应网格(与首页/曲库同一套栅格)',
+    /space-y-0\.5/,
+    '列表容器必须用 space-y-0.5(与歌曲列表同一套入场动画/屏外跳过渲染)',
   );
   assert.doesNotMatch(
     collectionRow,
     /slice\(0,/,
-    '平铺必须全量展示,不得再截取前 N 张',
+    '必须全量展示,不得截取前 N 张',
+  );
+  assert.doesNotMatch(
+    collectionRow,
+    /ScrollRow|grid-cols-2/,
+    '不得回到横向轮播或多列网格',
   );
 });
 

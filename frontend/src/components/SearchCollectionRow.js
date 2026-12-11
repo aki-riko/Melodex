@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { Disc3 } from 'lucide-react';
+import { ChevronRight, Disc3 } from 'lucide-react';
 import { coverProxyUrl } from '../services/musicdl';
 import { sourceLabel } from '../utils/sourceLabels';
-import { MEDIA_CARD_GRID_WIDTH, mediaCardClass } from '../ui/mediaCard';
 
 // 搜索结果里的「歌单/专辑」区(两种类型共用一套实现)。
 //
@@ -11,67 +10,70 @@ import { MEDIA_CARD_GRID_WIDTH, mediaCardClass } from '../ui/mediaCard';
 // 这里把视觉与结构收敛到一处,SearchAlbumRow / SearchPlaylistRow 只负责
 // 「叫什么标题、用哪个占位图标」。
 //
-// ★ 2026-12 用户要求「专辑和歌单改成和单曲一样平铺」:
-//   此前是横向轮播(只显示前 12 张,其余要左右滑),与下方单曲的竖向列表
-//   观感割裂,82 张歌单也只能滑着看。现在改为**竖向自适应网格、全量展示**:
-//   手机 2 列 / sm 3 / md 4 / lg 5,与首页「为你推荐」、曲库用的同一套栅格。
-//   网格卡片宽度走 ui/mediaCard 的 MEDIA_CARD_GRID_WIDTH(w-full),
-//   不能再传轮播的 MEDIA_CARD_ROW_WIDTH(固定宽度) —— 两者只能二选一,
-//   本项目 cn() 不做冲突合并(见 ui/mediaCard.js)。
+// ★ 2026-12 用户要求「专辑和歌单改成和单曲一样平铺」,口径确认为
+//   **单列行**(与歌曲行同一套视觉语言),所以这里不再是卡片:
+//   · 40×40 封面 + 标题/创建者 + 来源 · 曲目数 + 右箭头,一行一条;
+//   · 全量展示(旧轮播只显示前 12 张,还要左右滑);
+//   · 列表容器用 `space-y-0.5`:与歌曲列表同一套入场动画/屏外跳过渲染,
+//     82 条的歌单格也不再同屏铺 82 张封面。
+//   卡片时代的 ui/mediaCard 宽度不再适用;以后要改回卡片再按那里的说明接。
 
-const CARD_CLASS = mediaCardClass(MEDIA_CARD_GRID_WIDTH);
-
-const GRID_CLASS = 'grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5';
+const ROW_CLASS =
+  'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-1 py-1.5 lg:px-3 '
+  + 'text-left transition-colors duration-base ease-standard hover:bg-secondary/60 '
+  + 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[hsl(var(--ring))]';
 
 const CollectionCover = ({ collection, Icon }) => {
   const [failed, setFailed] = useState(false);
   const cover = failed ? '' : coverProxyUrl(collection);
 
   return (
-    <div className="aspect-square overflow-hidden rounded-md bg-secondary">
+    <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded-control bg-secondary">
       {cover ? (
         <img
           src={cover}
           alt=""
           loading="lazy"
-          className="h-full w-full object-cover transition-transform duration-slow ease-standard group-hover:scale-[1.03]"
+          className="h-full w-full object-cover"
           onError={() => setFailed(true)}
         />
       ) : (
-        <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-          <Icon size={28} />
-        </div>
+        <Icon size={18} className="text-muted-foreground" aria-hidden="true" />
       )}
-    </div>
+    </span>
   );
 };
 
-const CollectionCard = ({ collection, onOpen, Icon, itemLabel }) => (
-  <button
-    type="button"
-    onClick={() => onOpen(collection)}
-    className={CARD_CLASS}
-    title={`打开${itemLabel}「${collection.name}」`}
-  >
-    <CollectionCover collection={collection} Icon={Icon} />
-    {/* ★ 标题固定占 2 行高度（2026-11，治「卡片高低不齐」）：
-        单行标题的卡片比两行的矮 16px，同一排参差不齐。同 HomeRecommendations。 */}
-    <p className="mt-1.5 line-clamp-2 min-h-[2lh] type-caption font-semibold leading-snug text-foreground">
-      {collection.name}
-    </p>
-    <p className="mt-0.5 truncate type-micro text-muted-foreground">
-      {collection.creator || '未知艺人'}
-    </p>
-    {/* ★ 曲目数这一行同样必须永远占位：用 `truncate` 的 span 撑,缺失时留 &nbsp;，
-        否则整卡少一行。 */}
-    <p className="mt-0.5 flex items-center justify-between gap-1 type-micro text-muted-foreground">
-      <span className="truncate">{sourceLabel(collection.source)}</span>
-      <span className="flex-none nums">
-        {collection.track_count > 0 ? `${collection.track_count} 首` : ' '}
+const CollectionRow = ({ collection, onOpen, Icon, itemLabel }) => {
+  const name = collection.name || `未知${itemLabel}`;
+  const trackCount = Number(collection.track_count) > 0 ? `${collection.track_count} 首` : '';
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(collection)}
+      className={ROW_CLASS}
+      title={`打开${itemLabel}「${name}」`}
+      aria-label={`打开${itemLabel}「${name}」`}
+    >
+      <span className="flex min-w-0 items-center gap-3">
+        <CollectionCover collection={collection} Icon={Icon} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate type-body font-medium text-foreground">{name}</span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 type-caption text-muted-foreground">
+            <span className="max-w-[10rem] truncate">{collection.creator || '未知艺人'}</span>
+            <span className="flex-none type-micro text-muted-foreground/80">
+              {sourceLabel(collection.source)}
+            </span>
+          </span>
+        </span>
       </span>
-    </p>
-  </button>
-);
+      <span className="flex items-center gap-2 text-muted-foreground">
+        {trackCount && <span className="hidden type-caption nums sm:inline">{trackCount}</span>}
+        <ChevronRight size={16} aria-hidden="true" />
+      </span>
+    </button>
+  );
+};
 
 /**
  * @param {object} props
@@ -80,15 +82,15 @@ const CollectionCard = ({ collection, onOpen, Icon, itemLabel }) => (
  * @param {string} props.title 区块标题
  * @param {string} props.sectionId 用于 aria-labelledby 的稳定 id
  * @param {React.ComponentType} [props.Icon] 无封面时的占位图标
- * @param {string} [props.itemLabel] 卡片 title 里的名词(专辑/歌单)
+ * @param {string} [props.itemLabel] 行 title 里的名词(专辑/歌单)
  */
 export function SearchCollectionRow({
   items = [], onOpen, title, sectionId, Icon = Disc3, itemLabel = '专辑',
 }) {
   if (!items.length) return null;
 
-  const cards = items.map((item) => (
-    <CollectionCard
+  const rows = items.map((item) => (
+    <CollectionRow
       key={`${item.source}-${item.id}`}
       collection={item}
       onOpen={onOpen}
@@ -107,7 +109,7 @@ export function SearchCollectionRow({
           共 {items.length} 张
         </span>
       </div>
-      <div className={GRID_CLASS}>{cards}</div>
+      <div className="space-y-0.5">{rows}</div>
     </section>
   );
 }
