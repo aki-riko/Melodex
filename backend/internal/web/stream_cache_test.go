@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -113,6 +115,80 @@ func TestStreamCacheServesContentLengthAndRange(t *testing.T) {
 	}
 	if hits != hitsAfterFirst {
 		t.Fatalf("第二次请求又打了上游: hits %d -> %d", hitsAfterFirst, hits)
+	}
+}
+
+// TestServerCopyStreamCarriesContentLengthAndRanges 锁住“服务器副本”这条流也必须
+// 带 Content-Length 与 Range —— 2026-12-12 真机复验时发现 V2055A 在这条路径上
+// 依然是 seekable=false,必须先排除服务端头部缺失。
+func TestServerCopyStreamCarriesContentLengthAndRanges(t *testing.T) {
+	setupUserTestDB(t)
+	alice, err := createUser("alice-server-copy-headers", "alicepass1", RoleUser)
+	if err != nil {
+		t.Fatalf("create alice: %v", err)
+	}
+	downloadDir := t.TempDir()
+	withLocalMusicDownloadDir(t, downloadDir)
+
+	payload := flacLikePayload(64 * 1024)
+	rel := "副本头部测试 - 测试歌手.flac"
+	if err := os.WriteFile(filepath.Join(downloadDir, rel), payload, 0o644); err != nil {
+		t.Fatalf("write server copy: %v", err)
+	}
+	if err := recordDownload(alice.ID, rel, "netease", "server-copy-header-1", "副本头部测试", "测试歌手"); err != nil {
+		t.Fatalf("record download: %v", err)
+	}
+
+	router := musicRouterForUser(alice.ID, RoleUser)
+	streamURL := streamURLWithExtra("server-copy-header-1", "netease", "副本头部测试", "测试歌手", "")
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, streamURL, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("X-Melodex-Playback-Source"); got != "server" {
+		t.Fatalf("playback source=%q, want server", got)
+	}
+	if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(len(payload)) {
+		t.Fatalf("Content-Length=%q, want %d", got, len(payload))
+	}
+	if got := rec.Header().Get("Accept-Ranges"); got != "bytes" {
+		t.Fatalf("Accept-Ranges=%q, want bytes", got)
+	}
+	if got := rec.Header().Get("Content-Range"); got != "" {
+		t.Fatalf("浏览器请求不应补 Content-Range, got %q", got)
+	}
+
+	// 原生 ExoPlayer(Dalvik UA):200 全量响应必须补 Content-Range。
+	// 某些安卓机型的网络栈会丢掉 Content-Length,ExoPlayer 的
+	// HttpUtil.getContentLength(CL, CR) 会用 Content-Range 里的 total 兜底,
+	// 否则 FLAC 被判不可 seek(真机 V2055A 的实测表现)。
+	dalvikRec := httptest.NewRecorder()
+	dalvikReq := httptest.NewRequest(http.MethodGet, streamURL, nil)
+	dalvikReq.Header.Set("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 14; V2055A Build/UP1A.231005.007)")
+	router.ServeHTTP(dalvikRec, dalvikReq)
+	if dalvikRec.Code != http.StatusOK {
+		t.Fatalf("dalvik status=%d", dalvikRec.Code)
+	}
+	wantRange := "bytes 0-" + strconv.Itoa(len(payload)-1) + "/" + strconv.Itoa(len(payload))
+	if got := dalvikRec.Header().Get("Content-Range"); got != wantRange {
+		t.Fatalf("dalvik Content-Range=%q, want %q", got, wantRange)
+	}
+
+	rangeRec := httptest.NewRecorder()
+	rangeReq := httptest.NewRequest(http.MethodGet, streamURL, nil)
+	rangeReq.Header.Set("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 14; V2055A)")
+	rangeReq.Header.Set("Range", "bytes=16-31")
+	router.ServeHTTP(rangeRec, rangeReq)
+	if rangeRec.Code != http.StatusPartialContent {
+		t.Fatalf("range status=%d, want 206", rangeRec.Code)
+	}
+	if got := rangeRec.Header().Get("Content-Range"); got != "bytes 16-31/"+strconv.Itoa(len(payload)) {
+		t.Fatalf("Content-Range=%q", got)
+	}
+	if !bytes.Equal(rangeRec.Body.Bytes(), payload[16:32]) {
+		t.Fatalf("range body mismatch")
 	}
 }
 

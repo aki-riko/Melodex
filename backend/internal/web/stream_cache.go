@@ -241,6 +241,8 @@ func serveStreamCacheFile(c *gin.Context, path, extension string) {
 	if extension != "" {
 		c.Header("Content-Type", core.AudioMimeByExt(extension))
 	}
+	// 200 全量:给原生播放器补 Content-Range(见 setFullContentRangeHint)。
+	setFullContentRangeHint(c, info.Size())
 	c.Header("X-Melodex-Playback-Source", "stream-cache")
 	http.ServeContent(c.Writer, c.Request, filepath.Base(path), info.ModTime(), file)
 }

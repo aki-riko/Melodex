@@ -646,6 +646,10 @@ func serveLocalMusicDownload(c *gin.Context, id string, saveLocal bool) {
 		return
 	}
 	defer media.Close()
+	if info, statErr := media.Stat(); statErr == nil {
+		// 200 全量:给原生播放器补 Content-Range(network stack 丢 CL 时靠它拿长度)。
+		setFullContentRangeHint(c, info.Size())
+	}
 	c.Header("Content-Type", localAudioMimeByExt(track.Ext))
 	setDownloadHeader(c, track.Filename)
 	clearWriteDeadline(c)

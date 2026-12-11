@@ -253,8 +253,8 @@ func parseMediaDownloadRequest(c *gin.Context) (mediaDownloadRequest, error) {
 	// 若能看到却仍从头播,说明是 ExoPlayer 对响应的判定问题(头部缺失等)。
 	// 没有这条日志只能靠猜,而猜错过两轮了。
 	if stream {
-		log.Printf("[stream-range] source=%q id=%q range=%q ua=%q",
-			track.Source, track.ID, rangeHeader, c.GetHeader("User-Agent"))
+		log.Printf("[stream-range] source=%q id=%q range=%q ae=%q ua=%q",
+			track.Source, track.ID, rangeHeader, c.GetHeader("Accept-Encoding"), c.GetHeader("User-Agent"))
 	}
 	return mediaDownloadRequest{
 		track:          track,
@@ -410,6 +410,7 @@ func serveSodaTrack(c *gin.Context, request mediaDownloadRequest, settings core.
 		setDownloadHeader(c, filename)
 	}
 	clearWriteDeadline(c)
+	setFullContentRangeHint(c, int64(len(decrypted)))
 	http.ServeContent(c.Writer, c.Request, filename, time.Now(), bytes.NewReader(decrypted))
 }
 
@@ -441,6 +442,32 @@ func serveStreamUnavailable(c *gin.Context, track *model.Track, err error) {
 	// 详见 encodePlaybackReasonHeader 的注释。
 	c.Header("X-Melodex-Playback-Reason", encodePlaybackReasonHeader(reason))
 	c.String(http.StatusNotFound, "Failed to get URL")
+}
+
+// nativeExoPlayerRequest 判断请求是否来自安卓原生 ExoPlayer(Dalvik UA)。
+//
+// 为什么需要它(2026-12-12 真机对照):同一份带 Content-Length 的本地副本,
+// PKG110(Android 17)报 seekable=true、拖动生效;V2055A(Android 14)报
+// seekable=false、所有 seekTo 被 media3 静默丢弃,而两台机器的 APK 版本
+// (0.2.4)与原生 seek 代码完全一致。ExoPlayer 用
+// HttpUtil.getContentLength(Content-Length, Content-Range) 推导媒体长度:
+// 某些机型的网络栈会把 Content-Length 丢掉(透明 gzip / 代理重分块),
+// FLAC 因此被判成不可 seek。给这类请求的 200 全量响应补一个 Content-Range,
+// 客户端就能从它的 total 里重新拿到 inputLength。
+func nativeExoPlayerRequest(c *gin.Context) bool {
+	return strings.HasPrefix(strings.TrimSpace(c.GetHeader("User-Agent")), "Dalvik/")
+}
+
+// setFullContentRangeHint 只给原生播放器的 200 全量响应补 Content-Range。
+// 分段请求(206)由 http.ServeContent / writeProviderRange 自己带,不能覆盖。
+func setFullContentRangeHint(c *gin.Context, size int64) {
+	if c == nil || size <= 0 || !nativeExoPlayerRequest(c) {
+		return
+	}
+	if strings.TrimSpace(c.GetHeader("Range")) != "" {
+		return
+	}
+	c.Header("Content-Range", fmt.Sprintf("bytes 0-%d/%d", size-1, size))
 }
 
 func serveProviderTrack(c *gin.Context, request mediaDownloadRequest, settings core.WebSettings) {
@@ -503,6 +530,9 @@ func writeProviderRange(c *gin.Context, request mediaDownloadRequest, settings c
 	c.Header("Content-Length", strconv.FormatInt(fetch.ContentLength, 10))
 	if fetch.ContentRange != "" {
 		c.Header("Content-Range", fetch.ContentRange)
+	} else if fetch.StatusCode == http.StatusOK {
+		// 200 全量:给原生播放器补 total(见 setFullContentRangeHint)。
+		setFullContentRangeHint(c, fetch.Total)
 	}
 	c.Status(fetch.StatusCode)
 	if _, err := fetch.WriteTo(c.Writer); err != nil {
