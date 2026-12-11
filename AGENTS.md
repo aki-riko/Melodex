@@ -1369,6 +1369,24 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 - **验证边界**:没有真机浏览器/真实上游账号,像素观感与真实歌单数据仍需真机验收;
   上述结论来自源码、构建产物与伪 sidecar 的请求/响应断言。
 
+### 搜索结果分类切换(2026-12,用户要求「用 SegmentedWidget 分页切换,不要平铺」)
+
+用户报:搜一个词后,歌单 82 张 + 专辑 8 张先平铺占掉两屏,自己搜的**单曲被推到最下面**。
+现改为顶部分段控件(复用 `ui/Segmented`)在 **单曲 / 专辑 / 歌单** 之间切换,一次只显示一类。
+
+- 纯逻辑在 `utils/resultTabs.mjs`:`availableResultTabs(counts)` 只保留数量 > 0 的分类,
+  `resolveResultTab(selected, available)` 在选中分类被新结果淘汰时回退到第一个有结果的分类。
+  **空分类不显示 Tab**;只有一个分类有结果时整个分段控件隐藏(没得切,分类自身标题已说明类型)。
+- 无结果时 effect **不重置**用户选择的分类,只让展示层回退到「单曲」渲染空状态 ——
+  下次有结果时用户原来的选择能恢复。`resultTabKey`(有结果的分类串)作为 effect 依赖,
+  避免每次渲染都跑。
+- 歌曲区原有的排序 `Segmented` 保留在 `SectionHeader.actions` 里,与顶部分类切换互不影响。
+- 歌单/专辑搜索失败时 banner 文案从「见下方」改为「切上方分类」,因为结果不再平铺在下方。
+- **门禁**:`npm run test:result-tabs`(已接入 CI)—— 运行期锁筛选/回退规则,
+  静态锁「三块内容都被 `activeResultTab` 守门」,并**反向断言旧的平铺写法不得复活**
+  (只摆一个分段控件、内容照旧平铺是最容易出现的半成品)。两条断言都做过突变验证。
+- **未验证**:没有真机像素观感确认(项目禁用浏览器自动化),结论依据源码与门禁。
+
 ## 自建歌单 + m3u 导入(2026-06 新增)
 
 - **后端早有完整歌单 CRUD**(`collection.go`,SQLite 存 `data/settings.db` 的 collections/saved_songs 表,**非单独 favorites.db**——所有数据都在 settings.db 一个文件,迁移/备份保住它即可)。路由 `/music/collections`:GET 列 / POST 建 / PUT 改 / DELETE 删 / GET·POST·DELETE `/:id/songs` 看·加·移歌。前端 `services/collections.js` 封装。

@@ -153,6 +153,10 @@ jobs:
           # 歌单查找(2026-12):后端 type=playlist 早就有,前端从未调用过。
           # 锁「真的发请求 / 真的渲染 / 能打开详情 / 清缓存带上 playlist」。
           npm run test:playlist-search
+          # 搜索结果分类(2026-12):单曲/专辑/歌单从「三块平铺」改为 Segmented 切换。
+          # 锁分类筛选/回退规则(运行期)+ 三块内容都被当前分类守门
+          # —— 只摆一个分段控件、内容照旧平铺是最容易出现的半成品。
+          npm run test:result-tabs
           # 查看/导入他人歌单(2026-12):弹窗 → 路由 → core → sidecar 四层接线,
           # 外加 QQ 用户歌单接口真实字段名(diss_name/song_cnt/tid)。
           npm run test:user-playlists

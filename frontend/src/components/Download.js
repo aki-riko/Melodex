@@ -42,6 +42,7 @@ import { createPendingSourcesPoller } from '../hooks/pendingSourcesPoll';
 import { useBulkActions } from '../hooks/useBulkActions';
 import { songIdentityKey } from '../utils/songIdentity';
 import { mergeCollections } from '../utils/searchCollections.mjs';
+import { availableResultTabs, resolveResultTab } from '../utils/resultTabs.mjs';
 import { sourceLabel } from '../utils/sourceLabels';
 import Button from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -65,6 +66,16 @@ import { cn } from '../ui/cn';
 const TABS = [
   { value: 'search', label: '搜索下载', icon: Search },
   { value: 'discover', label: '推荐歌单', icon: Compass },
+];
+
+// 搜索结果三分类。此前单曲/专辑/歌单三块**平铺**在同一页:歌单 82 张、专辑 8 张
+// 先占掉两屏,真正的单曲列表被推到最下面,用户要滚很久才看到自己搜的歌。
+// 现在改成顶部分段控件切换(同 Fluent 的 Segmented),一次只显示一类。
+// 字段名必须是 `value`(见 ui/Segmented.js 的说明)。
+const RESULT_TABS = [
+  { value: 'songs', label: '单曲' },
+  { value: 'albums', label: '专辑' },
+  { value: 'playlists', label: '歌单' },
 ];
 
 const COMBINED_SEARCH_RESULT_LIMIT = 80;
@@ -793,6 +804,9 @@ const SearchPane = ({
 
   const historyItems = history.data || [];
   const [sortMode, setSortMode] = useState('recommended');
+  // 当前结果分类(单曲/专辑/歌单)。切到某类后,下一次搜索若该类没有结果,
+  // 由下面的 effect 回退到第一个有结果的分类,避免停在空白页。
+  const [resultTab, setResultTab] = useState('songs');
 
   const originalIndex = new Map(allSongs.map((s, i) => [songIdentityKey(s), i]));
 
@@ -820,6 +834,26 @@ const SearchPane = ({
     .map((x) => x.s);
 
   const hasCurrentSearchResult = !!query && state.data?.keyword === query;
+
+  // ===== 结果分类:只显示"有结果"的分类 =====
+  // 空分类不占一个永远点不出东西的 Tab;若当前分类在新结果里消失了,
+  // activeResultTab 立刻回退到第一个有结果的分类(effect 同步 state,
+  // 这样之后该类重新有结果时不会莫名其妙跳回去)。
+  const resultCounts = { songs: songs.length, albums: albums.length, playlists: playlists.length };
+  const resultTabValues = availableResultTabs(resultCounts);
+  const resultTabKey = resultTabValues.join(',');
+  const activeResultTab = resolveResultTab(resultTab, resultTabValues);
+
+  useEffect(() => {
+    // 完全没有结果时保留用户选的分类,等下次有结果再恢复;
+    // 展示层已经回退到「单曲」(activeResultTab),不会出现空白。
+    if (resultTabValues.length === 0) return;
+    if (resultTabValues.includes(resultTab)) return;
+    setResultTab(resultTabValues[0]);
+    // 只依赖"有哪些分类有结果"的字符串快照与当前分类:
+    // resultTabValues 是每次渲染的新数组,列进来会让本 effect 每渲染必跑。
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上
+  }, [resultTabKey, resultTab]);
 
   useEffect(() => {
     if (!autoPlayQuery || query !== autoPlayQuery || !hasCurrentSearchResult) return;
@@ -850,7 +884,7 @@ const SearchPane = ({
       ].filter(Boolean).join('、');
       return {
         tone: 'error',
-        text: `歌曲搜索失败:${state.data.songsError}${sideResults ? `(${sideResults}仍有结果，见下方)` : ''}`,
+        text: `歌曲搜索失败:${state.data.songsError}${sideResults ? `(${sideResults}仍可查看，切上方分类)` : ''}`,
       };
     }
     return null;
@@ -1002,20 +1036,39 @@ const SearchPane = ({
         </StatusLine>
       )}
 
-      {playlists.length > 0 && (
+      {/* 结果分类切换:单曲 / 专辑 / 歌单 分段控件,不再三块平铺。
+          只有一个分类有结果时不显示(没得切,分类自身的标题已经说明了类型)。 */}
+      {resultTabValues.length > 1 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <Segmented
+            value={activeResultTab}
+            onChange={setResultTab}
+            options={RESULT_TABS
+              .filter((tab) => resultCounts[tab.value] > 0)
+              .map((tab) => ({
+                value: tab.value,
+                label: `${tab.label} ${resultCounts[tab.value]}`,
+              }))}
+            label="搜索结果分类"
+          />
+        </div>
+      )}
+
+      {activeResultTab === 'playlists' && playlists.length > 0 && (
         <div className="mb-5">
           <SearchPlaylistRow playlists={playlists} onOpen={onOpenPlaylist} ScrollRow={ScrollRow} />
         </div>
       )}
 
-      {albums.length > 0 && (
+      {activeResultTab === 'albums' && albums.length > 0 && (
         <div className="mb-5">
           <SearchAlbumRow albums={albums} onOpen={onOpenAlbum} ScrollRow={ScrollRow} />
         </div>
       )}
 
       {/* 歌曲区:标题行内放排序分段控件,不再用三张大卡片 */}
-      {(songs.length > 0 || (hasCurrentSearchResult && !state.isLoading)) && (
+      {activeResultTab === 'songs'
+        && (songs.length > 0 || (hasCurrentSearchResult && !state.isLoading)) && (
         <section
           aria-labelledby="search-songs-title"
           className={cn('transition-opacity duration-base', isStale && 'pointer-events-none opacity-50')}
