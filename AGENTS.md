@@ -1377,6 +1377,14 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 - 纯逻辑在 `utils/resultTabs.mjs`:`availableResultTabs(counts)` 只保留数量 > 0 的分类,
   `resolveResultTab(selected, available)` 在选中分类被新结果淘汰时回退到第一个有结果的分类。
   **空分类不显示 Tab**;只有一个分类有结果时整个分段控件隐藏(没得切,分类自身标题已说明类型)。
+- **专辑/歌单区改为竖向平铺(2026-12,用户「改成和单曲一样平铺」)**:此前是横向轮播、
+  只显示前 12 张(`ScrollRow`),与下方单曲的竖向列表割裂,82 张歌单只能滑着看。
+  现在 `SearchCollectionRow` 用**竖向自适应网格、全量展示**:
+  `grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5`(与首页「为你推荐」、
+  曲库同一套栅格),卡片宽度改用 `MEDIA_CARD_GRID_WIDTH`(`w-full`)——
+  **不能再传 `MEDIA_CARD_ROW_WIDTH`**(固定宽度),本项目 `cn()` 不做冲突合并。
+  `SearchPlaylistRow` / `SearchAlbumRow` 的 `ScrollRow` 透传已删除;「共 N 张 · 显示前 12」
+  改为「共 N 张」。
 - 无结果时 effect **不重置**用户选择的分类,只让展示层回退到「单曲」渲染空状态 ——
   下次有结果时用户原来的选择能恢复。`resultTabKey`(有结果的分类串)作为 effect 依赖,
   避免每次渲染都跑。

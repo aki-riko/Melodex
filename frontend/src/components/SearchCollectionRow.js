@@ -2,20 +2,26 @@ import { useState } from 'react';
 import { Disc3 } from 'lucide-react';
 import { coverProxyUrl } from '../services/musicdl';
 import { sourceLabel } from '../utils/sourceLabels';
-import { MEDIA_CARD_ROW_WIDTH, mediaCardClass } from '../ui/mediaCard';
+import { MEDIA_CARD_GRID_WIDTH, mediaCardClass } from '../ui/mediaCard';
 
-// 搜索结果顶部的「歌单/专辑」横滑卡片区(两种类型共用一套实现)。
+// 搜索结果里的「歌单/专辑」区(两种类型共用一套实现)。
 //
 // 旧实现只有专辑一份(SearchAlbumRow),歌单搜索接入后如果照着再抄一份,
 // 卡片宽度、两行标题占位、来源/曲目数排版都会各写一套 —— 两处必然慢慢分叉。
 // 这里把视觉与结构收敛到一处,SearchAlbumRow / SearchPlaylistRow 只负责
 // 「叫什么标题、用哪个占位图标」。
 //
-// 宽度统一走 ui/mediaCard.js(手机 136px、桌面 160px),禁止手写。
+// ★ 2026-12 用户要求「专辑和歌单改成和单曲一样平铺」:
+//   此前是横向轮播(只显示前 12 张,其余要左右滑),与下方单曲的竖向列表
+//   观感割裂,82 张歌单也只能滑着看。现在改为**竖向自适应网格、全量展示**:
+//   手机 2 列 / sm 3 / md 4 / lg 5,与首页「为你推荐」、曲库用的同一套栅格。
+//   网格卡片宽度走 ui/mediaCard 的 MEDIA_CARD_GRID_WIDTH(w-full),
+//   不能再传轮播的 MEDIA_CARD_ROW_WIDTH(固定宽度) —— 两者只能二选一,
+//   本项目 cn() 不做冲突合并(见 ui/mediaCard.js)。
 
-const MAX_VISIBLE_COLLECTIONS = 12;
+const CARD_CLASS = mediaCardClass(MEDIA_CARD_GRID_WIDTH);
 
-const CARD_CLASS = mediaCardClass(MEDIA_CARD_ROW_WIDTH);
+const GRID_CLASS = 'grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5';
 
 const CollectionCover = ({ collection, Icon }) => {
   const [failed, setFailed] = useState(false);
@@ -71,19 +77,17 @@ const CollectionCard = ({ collection, onOpen, Icon, itemLabel }) => (
  * @param {object} props
  * @param {Array} props.items 歌单或专辑(RemoteCollection)
  * @param {(collection:object)=>void} props.onOpen
- * @param {React.ComponentType} [props.ScrollRow] 由调用方注入以复用 ui/ScrollRow
  * @param {string} props.title 区块标题
  * @param {string} props.sectionId 用于 aria-labelledby 的稳定 id
  * @param {React.ComponentType} [props.Icon] 无封面时的占位图标
  * @param {string} [props.itemLabel] 卡片 title 里的名词(专辑/歌单)
  */
 export function SearchCollectionRow({
-  items = [], onOpen, ScrollRow, title, sectionId, Icon = Disc3, itemLabel = '专辑',
+  items = [], onOpen, title, sectionId, Icon = Disc3, itemLabel = '专辑',
 }) {
   if (!items.length) return null;
-  const visible = items.slice(0, MAX_VISIBLE_COLLECTIONS);
 
-  const cards = visible.map((item) => (
+  const cards = items.map((item) => (
     <CollectionCard
       key={`${item.source}-${item.id}`}
       collection={item}
@@ -100,12 +104,10 @@ export function SearchCollectionRow({
           {title}
         </h2>
         <span className="type-micro text-muted-foreground nums">
-          共 {items.length} 张{visible.length < items.length ? ` · 显示前 ${visible.length}` : ''}
+          共 {items.length} 张
         </span>
       </div>
-      {ScrollRow ? <ScrollRow label={title}>{cards}</ScrollRow> : (
-        <div className="flex gap-2">{cards}</div>
-      )}
+      <div className={GRID_CLASS}>{cards}</div>
     </section>
   );
 }

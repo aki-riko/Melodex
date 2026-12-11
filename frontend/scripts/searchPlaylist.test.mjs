@@ -117,8 +117,20 @@ check('歌单/专辑卡片共用一套组件且宽度走 mediaCard', () => {
   assert.match(albumRow, /sectionId="search-albums"/);
   assert.match(
     collectionRow,
-    /mediaCardClass\(MEDIA_CARD_ROW_WIDTH\)/,
-    '横滑卡片宽度必须走 ui/mediaCard,禁止手写',
+    /mediaCardClass\(MEDIA_CARD_GRID_WIDTH\)/,
+    '专辑/歌单卡片必须走 ui/mediaCard 的网格宽度(2026-12 改为竖向平铺)',
+  );
+  // 2026-12 用户要求「专辑和歌单改成和单曲一样平铺」:
+  // 竖向自适应网格、全量展示;旧实现是横向轮播且只显示前 12 张。
+  assert.match(
+    collectionRow,
+    /grid grid-cols-2[^'"]*sm:grid-cols-3[^'"]*md:grid-cols-4[^'"]*lg:grid-cols-5/,
+    '专辑/歌单必须平铺为竖向自适应网格(与首页/曲库同一套栅格)',
+  );
+  assert.doesNotMatch(
+    collectionRow,
+    /slice\(0,/,
+    '平铺必须全量展示,不得再截取前 N 张',
   );
 });
 

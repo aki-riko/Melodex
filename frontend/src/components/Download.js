@@ -1056,13 +1056,13 @@ const SearchPane = ({
 
       {activeResultTab === 'playlists' && playlists.length > 0 && (
         <div className="mb-5">
-          <SearchPlaylistRow playlists={playlists} onOpen={onOpenPlaylist} ScrollRow={ScrollRow} />
+          <SearchPlaylistRow playlists={playlists} onOpen={onOpenPlaylist} />
         </div>
       )}
 
       {activeResultTab === 'albums' && albums.length > 0 && (
         <div className="mb-5">
-          <SearchAlbumRow albums={albums} onOpen={onOpenAlbum} ScrollRow={ScrollRow} />
+          <SearchAlbumRow albums={albums} onOpen={onOpenAlbum} />
         </div>
       )}
 
