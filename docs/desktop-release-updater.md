@@ -106,6 +106,32 @@ npx tauri build
 > 禁止写入 `.env`、脚本、CI 明文日志；禁止在对话/输出里回显。
 > 私钥丢失 = 已装用户再也收不到更新，请确保离线备份。
 
+### 2.5 Authenticode 代码签名（Certum / SimplySign，**必须在生成更新清单前**）
+
+安装包还需要 **Windows Authenticode** 签名（SmartScreen 信誉）。证书是 Certum Code
+Signing（云端 HSM，SimplySign Desktop 登录，需手机 TOTP；**不能在 CI 里签**）。
+
+```powershell
+# 只在本机会话内；SimplySign Desktop 已登录、证书在 CurrentUser\My
+python desktop\scripts\sign_authenticode.py `
+  desktop\src-tauri\target\release\bundle\nsis\Melodex_<version>_x64-setup.exe
+
+# 只校验、不重签（避免消耗签名额度）
+python desktop\scripts\sign_authenticode.py --verify <exe>
+```
+
+脚本执行 `signtool sign /fd SHA256 /tr http://time.certum.pl /td SHA256`，随后
+`signtool verify /pa` + `Get-AuthenticodeSignature`（Status 必须 Valid 且带时间戳），
+任一失败即退出码 1（fail-closed）。
+
+> **顺序（关键）**：Authenticode 会改变安装包字节，`tauri build` 生成的 `.sig`
+> 随之失效。必须先 Authenticode，再重新生成 Tauri 更新签名：
+> - 本地构建：设置 `TAURI_SIGNING_PRIVATE_KEY` 后执行
+>   `node node_modules/@tauri-apps/cli/tauri.js signer sign <exe>`；
+> - CI 产物补签：把签好的 exe 覆盖上传到 Release，再手动触发
+>   `.github/workflows/desktop-updater-resign.yml`（参数填 tag），它会用仓库
+>   secret 重新生成 `.sig` 与 `latest.json` 并覆盖回同一个 Release。
+
 ### 3. 生成更新清单
 
 `desktop/scripts/build-updater-manifest.mjs` 从构建产物生成 `latest.json`：

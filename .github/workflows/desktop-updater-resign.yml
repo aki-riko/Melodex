@@ -1,0 +1,110 @@
+name: Desktop Updater Resign
+
+# 什么时候用:
+#   安装包在**本地**用 Certum(SimplySign 云端 HSM)做完 Authenticode 签名后,
+#   文件字节已经改变,原来 CI 生成的 Tauri 更新签名(.sig)随之失效。
+#   Certum 不支持 CI 签名(登录要手机 TOTP、2 小时会话),所以流程是:
+#     1) 本地对 Release 里的 setup.exe 做 Authenticode 签名并覆盖上传;
+#     2) 手动触发本工作流 —— 用仓库 secret 里的 TAURI_SIGNING_PRIVATE_KEY
+#        对**已签名**的安装包重新生成 .sig 与 latest.json,覆盖回同一个 Release。
+#
+# 为什么不在 desktop-release.yml 里顺手做:
+#   那条工作流构建的是未做 Authenticode 的安装包;签名之后字节必然变化,
+#   时序上只能"先本地签,再回来补更新签名"。分开一条手动工作流最清楚。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "已发布 tag(如 v0.2.5);Release 里的 setup.exe 必须已是 Authenticode 签名版"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-updater-resign-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  resign:
+    name: resign-updater-artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Download the Authenticode-signed installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "${TAG}" -p "Melodex_*_x64-setup.exe" -D dist --clobber
+          exe="$(ls dist/Melodex_*_x64-setup.exe)"
+          echo "安装包: ${exe}"
+          ls -la "${exe}"
+
+      - name: Re-sign updater artifact over the signed installer
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::缺少 TAURI_SIGNING_PRIVATE_KEY secret"
+            exit 1
+          fi
+          exe="$(ls dist/Melodex_*_x64-setup.exe)"
+          node node_modules/@tauri-apps/cli/tauri.js signer sign "${exe}"
+          ls -la "${exe}" "${exe}.sig"
+
+      # 与 desktop-release.yml 同一道门禁:私钥配错时签名照样生成,但客户端验签失败。
+      - name: Verify signature matches configured public key
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="$(ls dist/Melodex_*_x64-setup.exe)"
+          node desktop/scripts/verify-updater-artifact.mjs --exe "${exe}"
+
+      - name: Rebuild latest.json and upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          exe="$(ls dist/Melodex_*_x64-setup.exe)"
+          node desktop/scripts/build-updater-manifest.mjs \
+            --version "${version}" \
+            --exe "${exe}" \
+            --base-url "https://music.9li.life/desktop" \
+            --out latest.json
+          cat latest.json
+          gh release upload "${TAG}" "${exe}" "${exe}.sig" latest.json --clobber
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### 更新签名已重签 ${TAG}"
+            echo ""
+            echo "- 安装包: \`$(ls dist/Melodex_*_x64-setup.exe | xargs -n1 basename)\`"
+            echo "- 这是对 **Authenticode 签名后** 的安装包重新生成的 Tauri 更新签名。"
+            echo "- NAS 自动更新仍需手动部署 \`latest.json\` 与安装包到 \`data/desktop-release/\`。"
+          } >> "$GITHUB_STEP_SUMMARY"

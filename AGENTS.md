@@ -543,6 +543,21 @@ lyrics_reset_position / lyrics_save_position / lyrics_push_state / lyrics_send_c
 该 http 覆盖只用于本机调试;正式发布必须 https。
 **仍未验证**:无真实签名产物,「下载→安装→版本号变化」没跑过。
 
+### Authenticode 代码签名(2026-12-12 补齐,Windows SmartScreen 用)
+
+用户明确要求安装包必须带 **Certum Authenticode 签名**(参考 ConfigPilot 的本地签名流程)。
+
+- 证书在 Certum 云端 HSM,SimplySign Desktop 登录(手机 TOTP),**无法在 CI 签名**。
+- 脚本:`desktop/scripts/sign_authenticode.py`(`signtool /sha1 C1D40B74… /fd SHA256
+  /tr http://time.certum.pl /td SHA256`;签完 `signtool verify /pa` +
+  `Get-AuthenticodeSignature`,Status 必须 Valid 且有 RFC3161 时间戳,失败 fail-closed)。
+- **顺序(关键)**:Authenticode 改变安装包字节 → `tauri build` 生成的 `.sig` 失效 →
+  必须重新生成 Tauri 更新签名。CI 产物补签后,手动触发
+  `.github/workflows/desktop-updater-resign.yml`(输入 tag),它用仓库 secret 里的
+  `TAURI_SIGNING_PRIVATE_KEY` 重签 `.sig` 并重建 `latest.json`,覆盖回同一个 Release。
+- 2026-12-12 对 v0.2.5 实测:签名 Status=Valid、时间戳=Certum Timestamp 2026;
+  覆盖上传后由 resign 工作流重签更新签名。
+
 ### 依赖版本纪律(踩过)
 `tauri-plugin-single-instance` 固定 **2.4.5**、`tauri-plugin-autostart` 固定 **2.5.1**、
 `tauri-plugin-global-shortcut` 固定 **2.3.2**、`tauri-plugin-updater` 固定 **2.12.0**。
