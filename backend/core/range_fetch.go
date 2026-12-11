@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -27,6 +28,8 @@ import (
 // 整首歌不足 256KB 时自然只有一块(此前是 32KB 首块 + 若干常规块),请求数为 1 也更省。
 const (
 	rangeProbeEnd         int64 = 15
+	rangeProbeAttempts          = 2
+	rangeProbeRetryDelay        = 150 * time.Millisecond
 	initialRangeChunkSize int64 = 256 * 1024
 	regularRangeChunkSize int64 = 256 * 1024
 	maximumRangeWorkers         = 16
@@ -110,33 +113,55 @@ func fetchBytesSingle(urlString, source string) ([]byte, string, error) {
 
 func NewSourceRangeFetch(urlString, source, requestedRange string) (*SourceRangeFetch, bool, error) {
 	probeRange := fmt.Sprintf("bytes=0-%d", rangeProbeEnd)
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkPublicRedirect}
+	reason := ""
+	for attempt := 0; attempt < rangeProbeAttempts; attempt++ {
+		fetch, handled, rangeError, probeReason := probeSourceRange(client, urlString, source, probeRange, requestedRange)
+		if handled || rangeError != nil {
+			return fetch, handled, rangeError
+		}
+		reason = probeReason
+		if attempt+1 < rangeProbeAttempts {
+			time.Sleep(rangeProbeRetryDelay)
+		}
+	}
+	// 探测失败本身不是错误:调用方会回退到直连代理(或本地缓存兜底)。但这条日志
+	// 是判断「这次播放为什么不可 seek」的唯一线索——上游给不出 206 时,响应往往
+	// 没有 Content-Length,ExoPlayer 会把 FLAC 判成不可 seek(见 stream_cache.go)。
+	log.Printf("[stream-range] probe failed source=%q range=%q: %s", source, requestedRange, reason)
+	return nil, false, nil
+}
+
+// probeSourceRange 做一次 Range 探测。返回 (结果, handled, 错误, 失败原因)。
+// 失败原因只用于日志;handled=false 表示调用方应回退到直连代理。
+func probeSourceRange(client *http.Client, urlString, source, probeRange, requestedRange string) (*SourceRangeFetch, bool, error, string) {
 	request, err := BuildSourceRequest(http.MethodGet, urlString, source, probeRange)
 	if err != nil {
-		return nil, false, err
+		return nil, false, err, ""
 	}
-	response, err := (&http.Client{Timeout: 30 * time.Second, CheckRedirect: checkPublicRedirect}).Do(request)
+	response, err := client.Do(request)
 	if err != nil {
-		return nil, false, nil
+		return nil, false, nil, err.Error()
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusPartialContent {
-		return nil, false, nil
+		return nil, false, nil, fmt.Sprintf("status %s", response.Status)
 	}
 
 	total, validTotal := parseContentRangeTotal(response.Header.Get("Content-Range"))
 	if !validTotal || total <= 0 {
-		return nil, false, nil
+		return nil, false, nil, fmt.Sprintf("bad content-range %q", response.Header.Get("Content-Range"))
 	}
 	if total > int64(int(^uint(0)>>1)) {
-		return nil, true, fmt.Errorf("download too large: %d bytes", total)
+		return nil, true, fmt.Errorf("download too large: %d bytes", total), ""
 	}
 	probe, err := io.ReadAll(io.LimitReader(response.Body, rangeProbeEnd+1))
 	if err != nil {
-		return nil, true, err
+		return nil, true, err, ""
 	}
 	contentType := normalizedContentType(response.Header.Get("Content-Type"))
 	if !LooksLikeAudioData(contentType, probe) {
-		return nil, true, fmt.Errorf("upstream range response is not audio: %s", contentType)
+		return nil, true, fmt.Errorf("upstream range response is not audio: %s", contentType), ""
 	}
 	extension := DetectAudioExtBySignature(probe)
 	if extension == "" {
@@ -148,14 +173,14 @@ func NewSourceRangeFetch(urlString, source, requestedRange string) (*SourceRange
 
 	start, end, partial, validRange := resolveRangeHeader(requestedRange, total)
 	if !validRange {
-		return nil, true, fmt.Errorf("invalid range: %s", requestedRange)
+		return nil, true, fmt.Errorf("invalid range: %s", requestedRange), ""
 	}
 	fetch := newSourceRangeFetch(urlString, source, contentType, extension, start, end, total)
 	if partial {
 		fetch.StatusCode = http.StatusPartialContent
 		fetch.ContentRange = fmt.Sprintf("bytes %d-%d/%d", start, end, total)
 	}
-	return fetch, true, nil
+	return fetch, true, nil, ""
 }
 
 func newSourceRangeFetch(urlString, source, contentType, extension string, start, end, total int64) *SourceRangeFetch {

@@ -174,6 +174,13 @@ func downloadTrackRoute(c *gin.Context) {
 			serveOwnedServerCopyPath(c, copyRelPath)
 			return
 		}
+		// 上游偶尔给不出 Range(见 stream_cache.go 头部):这类流的响应没有
+		// Content-Length,ExoPlayer 会把 FLAC 判成不可 seek,seekTo 被静默丢弃。
+		// 已经缓存过这首歌的,直接从本地文件发,长度与 206 分段都由 ServeContent 保证。
+		if path, extension, ok := findStreamCacheFile(request.track); ok {
+			serveStreamCacheFile(c, path, extension)
+			return
+		}
 		serveOnlineStream(c, request, settings)
 		return
 	}
@@ -455,6 +462,19 @@ func serveProviderTrack(c *gin.Context, request mediaDownloadRequest, settings c
 		}
 		writeProviderRange(c, request, settings, fetch)
 		return
+	}
+	// Range 探测失败:上游这条流既不能分段、也不一定有长度(实测 206 拿不到时
+	// 经常是 chunked 200)。播放请求先落一份本地副本,用 ServeContent 发,
+	// 保证 Content-Length + 206 都在;否则 ExoPlayer 会把 FLAC 判成不可 seek,
+	// media3 的 MediaController.seekTo 会静默丢弃所有拖动(见 stream_cache.go)。
+	if request.stream {
+		if path, extension, cacheErr := ensureStreamCacheFile(request.track, mediaURL); cacheErr == nil {
+			serveStreamCacheFile(c, path, extension)
+			return
+		} else {
+			log.Printf("[stream-cache] 缓存兜底失败,回退直连代理 source=%q id=%q: %v",
+				request.track.Source, request.track.ID, cacheErr)
+		}
 	}
 	proxyProviderAudio(c, request, settings, mediaURL)
 }
