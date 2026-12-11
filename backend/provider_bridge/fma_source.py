@@ -22,6 +22,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+import os
 import re
 from typing import Any
 
@@ -52,6 +53,20 @@ LOSSLESS_EXTS = {"flac", "wav", "aiff", "aif", "ape", "alac"}
 
 def _request_headers() -> dict[str, str]:
     return {"User-Agent": USER_AGENT, "Referer": HOMEPAGE + "/"}
+
+
+def _proxies() -> dict[str, str] | None:
+    """海外源的可选代理, 只作用于本模块的请求。
+
+    为什么需要: 生产环境(NAS 容器)直连 archive.org 会被 DNS 污染到无效 IP,
+    FMA 也未必稳定; 而容器本身通常没有配置全局代理。用
+    MELODEX_PROVIDER_FOREIGN_PROXY 指向宿主的 mihomo LAN 地址即可, 不设时保持
+    直连 —— 不影响任何国内源(它们不经过这里)。
+    """
+    proxy = os.environ.get("MELODEX_PROVIDER_FOREIGN_PROXY", "").strip()
+    if not proxy:
+        return None
+    return {"http": proxy, "https": proxy}
 
 
 def _iter_track_infos(markup: str) -> list[tuple[int, int, dict[str, Any]]]:
@@ -188,6 +203,7 @@ def search(
             SEARCH_URL,
             params={"quicksearch": keyword, "pageSize": 20, "page": 1},
             headers=_request_headers(),
+            proxies=_proxies(),
             timeout=20,
         )
         response.raise_for_status()
@@ -217,7 +233,9 @@ def resolve_by_id(
         return {"url": "", "ext": ""}
     client = session or requests.Session()
     try:
-        response = client.get(page_url, headers=_request_headers(), timeout=20)
+        response = client.get(
+            page_url, headers=_request_headers(), proxies=_proxies(), timeout=20
+        )
         response.raise_for_status()
     except requests.RequestException as error:
         LOGGER.warning("[fma] 曲目页解析失败 id=%r: %s", song_id, error)

@@ -60,8 +60,8 @@ class FakeSession:
         self.fail = fail
         self.calls = []
 
-    def get(self, url, params=None, headers=None, timeout=None):
-        self.calls.append({"url": url, "params": params})
+    def get(self, url, params=None, headers=None, proxies=None, timeout=None):
+        self.calls.append({"url": url, "params": params, "proxies": proxies})
         if self.fail:
             raise fma_source.requests.ConnectionError("boom")
         if url == fma_source.SEARCH_URL:
@@ -128,6 +128,29 @@ class FMAResolveTests(unittest.TestCase):
             "https://freemusicarchive.org/music/x/", session=FakeSession(fail=True)
         )
         self.assertEqual(target, {"url": "", "ext": ""})
+
+
+class FMAProxyTests(unittest.TestCase):
+    def test_proxies_from_env(self):
+        with mock.patch.dict(
+            "os.environ", {"MELODEX_PROVIDER_FOREIGN_PROXY": "http://192.168.1.99:7890"}
+        ):
+            self.assertEqual(
+                fma_source._proxies(),
+                {"http": "http://192.168.1.99:7890", "https": "http://192.168.1.99:7890"},
+            )
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertIsNone(fma_source._proxies())
+
+    def test_search_passes_proxy_to_session(self):
+        session = FakeSession()
+        with mock.patch.dict(
+            "os.environ", {"MELODEX_PROVIDER_FOREIGN_PROXY": "http://proxy:7890"}
+        ):
+            fma_source.search("love", 3, session=session)
+        self.assertEqual(
+            session.calls[0]["proxies"], {"http": "http://proxy:7890", "https": "http://proxy:7890"}
+        )
 
 
 class FMABridgeWiringTests(unittest.TestCase):

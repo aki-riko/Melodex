@@ -1966,6 +1966,10 @@ gequhai/twot58/livepoo/mp3juice/myfreemp3/tunehub/gdstudio/flmp3): 对「周杰�
 
 边界(不要误判为 bug):
 - archive.org 国内通常要过代理(NAS 的 mihomo 已覆盖); 访问不通只影响它自己。
+  **容器访问不到宿主的 127.0.0.1**, 而 archive.org 会被 DNS 污染到无效 IP:
+  生产在 `docker-compose.override.yml`(已在 .gitignore)里给 provider 设
+  `MELODEX_PROVIDER_FOREIGN_PROXY: http://<宿主LAN IP>:7890`。代码只把该变量
+  用于 FMA / IA 两个模块的请求, 网易/QQ 等国内源完全不受影响; 不设则直连。
 - IA 的"整场演唱会/3 小时合集"可能几百 MB, 而 Melodex 下载是**整段读进内存**,
   所以 `normalize_files` 跳过 >300MB 的文件(流式播放不受限, 只是不进搜索候选)。
 - 两源都没有歌词; FMA 的许可是逐首 CC(部分禁商用/改编), 仅自用。

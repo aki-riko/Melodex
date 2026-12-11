@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -77,6 +78,20 @@ _LUCENE_SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 
 def _request_headers() -> dict[str, str]:
     return {"User-Agent": USER_AGENT, "Accept": "application/json"}
+
+
+def _proxies() -> dict[str, str] | None:
+    """海外源的可选代理, 只作用于本模块的请求。
+
+    archive.org 在国内会被 DNS 污染(实测解析到无效 IP, 直连必然失败),
+    而 NAS 上的 Melodex 容器通常直连不出去。用 MELODEX_PROVIDER_FOREIGN_PROXY
+    指向宿主 mihomo 的 LAN 地址(如 http://192.168.1.99:7890)即可;
+    不设时保持直连, 不影响任何国内源。
+    """
+    proxy = os.environ.get("MELODEX_PROVIDER_FOREIGN_PROXY", "").strip()
+    if not proxy:
+        return None
+    return {"http": proxy, "https": proxy}
 
 
 def _clean_keyword(keyword: str) -> str:
@@ -226,6 +241,7 @@ def _metadata(identifier: str, session: Any) -> dict[str, Any] | None:
         response = session.get(
             METADATA_URL.format(identifier=quote(identifier, safe="")),
             headers=_request_headers(),
+            proxies=_proxies(),
             timeout=20,
         )
         response.raise_for_status()
@@ -284,7 +300,11 @@ def search(
     ]
     try:
         response = client.get(
-            SEARCH_URL, params=params, headers=_request_headers(), timeout=20
+            SEARCH_URL,
+            params=params,
+            headers=_request_headers(),
+            proxies=_proxies(),
+            timeout=20,
         )
         response.raise_for_status()
         payload = response.json()

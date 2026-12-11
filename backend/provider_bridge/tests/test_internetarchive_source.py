@@ -90,8 +90,8 @@ class FakeSession:
         self.fail = fail
         self.calls = []
 
-    def get(self, url, params=None, headers=None, timeout=None):
-        self.calls.append({"url": url, "params": params})
+    def get(self, url, params=None, headers=None, proxies=None, timeout=None):
+        self.calls.append({"url": url, "params": params, "proxies": proxies})
         if self.fail:
             raise ia.requests.ConnectionError("boom")
         if url == ia.SEARCH_URL:
@@ -184,6 +184,10 @@ class ResolveTests(unittest.TestCase):
 
 
 class SearchTests(unittest.TestCase):
+    def setUp(self):
+        # metadata 有模块级 TTL 缓存: 其他用例先跑会污染"是否发了请求"的断言。
+        ia._cache.clear()
+
     def test_search_expands_metadata_into_tracks(self):
         session = FakeSession()
         songs = ia.search("love", 10, session=session)
@@ -196,6 +200,31 @@ class SearchTests(unittest.TestCase):
     def test_search_failure_raises_for_upper_layer(self):
         with self.assertRaises(ia.requests.RequestException):
             ia.search("love", 10, session=FakeSession(fail=True))
+
+
+class ProxyTests(unittest.TestCase):
+    def setUp(self):
+        ia._cache.clear()
+
+    def test_proxies_from_env(self):
+        with mock.patch.dict(
+            "os.environ", {"MELODEX_PROVIDER_FOREIGN_PROXY": "http://192.168.1.99:7890"}
+        ):
+            self.assertEqual(
+                ia._proxies(),
+                {"http": "http://192.168.1.99:7890", "https": "http://192.168.1.99:7890"},
+            )
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertIsNone(ia._proxies())
+
+    def test_search_and_metadata_pass_proxy(self):
+        session = FakeSession()
+        with mock.patch.dict(
+            "os.environ", {"MELODEX_PROVIDER_FOREIGN_PROXY": "http://proxy:7890"}
+        ):
+            ia.search("love", 10, session=session)
+        proxy = {"http": "http://proxy:7890", "https": "http://proxy:7890"}
+        self.assertTrue(all(call["proxies"] == proxy for call in session.calls))
 
 
 class BridgeWiringTests(unittest.TestCase):
