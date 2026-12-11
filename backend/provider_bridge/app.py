@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from provider_bridge import (
+    fma_source,
+    internetarchive_source,
     kugou_lyric,
     kuwo_source,
     netease_chorus,
@@ -56,6 +58,13 @@ SOURCE_CLASSES = {
     "qq": "QQMusicClient",
     "soda": "SodaMusicClient",
 }
+
+# 不来自 Charles 快照、由 Melodex 自己实现搜索的原生源。
+#
+# fma / internetarchive 与 kuwo/netease/qq 的原生分支不同: 后三者在快照里仍有
+# 客户端(只是效果差), 这两个源**根本没有**快照实现, 所以必须在这里放行,
+# 否则 _search_impl 会在进入特判之前就报 unsupported source。
+NATIVE_SEARCH_SOURCES = {"fma", "internetarchive"}
 
 
 def load_client_class(source: str):
@@ -331,7 +340,7 @@ def _search_impl(
     source = strict_string(payload.get("source")).lower()
     keyword = strict_string(payload.get("keyword"))
     limit = min(max(strict_integer(payload.get("limit")) or 20, 1), 100)
-    if source not in SOURCE_CLASSES:
+    if source not in SOURCE_CLASSES and source not in NATIVE_SEARCH_SOURCES:
         raise ValueError(f"unsupported source: {source}")
     if not keyword:
         raise ValueError("keyword is required")
@@ -415,6 +424,13 @@ def _search_impl(
     # 把试听片段明确标为不可播, 让前端验活隐藏它们。
     if source == "kuwo" and client_factory is None:
         return {"songs": kuwo_source.search(keyword, limit, cookie=cookie)}
+    # FMA / Internet Archive: 公开 CC / 公有领域音源, 无需账号。没有快照客户端,
+    # 走 Melodex 自己的实现(provider_bridge/fma_source.py / internetarchive_source.py)。
+    # 正常路径下它们只在显式 sources= 里或默认扇出里出现, 失败只影响自己。
+    if source == "fma" and client_factory is None:
+        return {"songs": fma_source.search(keyword, limit, cookie=cookie)}
+    if source == "internetarchive" and client_factory is None:
+        return {"songs": internetarchive_source.search(keyword, limit, cookie=cookie)}
     if client_factory is None:
         client_factory = load_client_class(source)
     work_root = Path(work_dir)
@@ -476,6 +492,12 @@ def resolve(payload: dict[str, Any]) -> dict[str, Any]:
             result["refreshed_cookie"] = refreshed["cookie"]
     elif source == "netease":
         resolved = netease_source.resolve_by_id(song_id, cookie)
+    elif source == "fma":
+        # 曲目页解析真实 fileUrl; 失败回空 url, 由 Go 侧回退搜索取址。
+        resolved = fma_source.resolve_by_id(song_id, cookie=cookie)
+    elif source == "internetarchive":
+        # archive.org 的下载直链是确定性的, 只需按 identifier/name 拼接。
+        resolved = internetarchive_source.resolve_by_id(song_id, cookie=cookie)
     else:
         raise ValueError(f"resolve is not supported for source: {source}")
     result["url"] = strict_string(resolved.get("url"))

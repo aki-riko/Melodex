@@ -1377,14 +1377,14 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 - 纯逻辑在 `utils/resultTabs.mjs`:`availableResultTabs(counts)` 只保留数量 > 0 的分类,
   `resolveResultTab(selected, available)` 在选中分类被新结果淘汰时回退到第一个有结果的分类。
   **空分类不显示 Tab**;只有一个分类有结果时整个分段控件隐藏(没得切,分类自身标题已说明类型)。
-- **专辑/歌单区改为竖向平铺(2026-12,用户「改成和单曲一样平铺」)**:此前是横向轮播、
-  只显示前 12 张(`ScrollRow`),与下方单曲的竖向列表割裂,82 张歌单只能滑着看。
-  现在 `SearchCollectionRow` 用**竖向自适应网格、全量展示**:
-  `grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5`(与首页「为你推荐」、
-  曲库同一套栅格),卡片宽度改用 `MEDIA_CARD_GRID_WIDTH`(`w-full`)——
-  **不能再传 `MEDIA_CARD_ROW_WIDTH`**(固定宽度),本项目 `cn()` 不做冲突合并。
+- **专辑/歌单区改为单列行(2026-12,用户先要「平铺」、再明确「改成单列行」)**:
+  旧实现是横向轮播、只显示前 12 张(`ScrollRow`),与下方单曲的竖向列表割裂,
+  82 张歌单只能滑着看。现在 `SearchCollectionRow` 渲染为**与歌曲行同一套视觉语言**的行:
+  40×40 封面 + 标题/创建者 + 来源 + 曲目数 + 右箭头,一行一条,**全量展示**;
+  容器用 `space-y-0.5`(与歌曲列表共用入场动画与屏外跳过渲染)。
   `SearchPlaylistRow` / `SearchAlbumRow` 的 `ScrollRow` 透传已删除;「共 N 张 · 显示前 12」
-  改为「共 N 张」。
+  改为「共 N 张」。**中间曾短暂实现过 2~5 列自适应网格,用户明确要单列行**,门禁
+  `test:playlist-search` 反向断言不得回到轮播/网格。卡片时代的 `ui/mediaCard` 宽度这里不再适用。
 - 无结果时 effect **不重置**用户选择的分类,只让展示层回退到「单曲」渲染空状态 ——
   下次有结果时用户原来的选择能恢复。`resultTabKey`(有结果的分类串)作为 effect 依赖,
   避免每次渲染都跑。
@@ -1935,6 +1935,43 @@ master 的分支保护要求 status check **`verify`**(来自 GitHub Actions, ap
 gequhai/twot58/livepoo/mp3juice/myfreemp3/tunehub/gdstudio/flmp3): 对「周杰伦 晴天」**全部 0 首**,
 其中 flmp3/kkws/fivesong 直接 `AssertionError`(站点结构已变)、mp3juice `AttributeError`。
 结论: 在这份固定快照上"加源"提不了覆盖率, 有效路径是修好现有源(如 2026-09 给 QQ/网易做的原生实现)。
+
+### 新增合法音源:FMA 与 Internet Archive(2026-12)
+
+这两个源**不在** Charles 快照里, 由 Melodex sidecar 原生实现, 目的是补一类
+"不依赖登录会员、不碰版权灰色"的无损来源(对照 MusicDock 的同类实现):
+
+- `backend/provider_bridge/fma_source.py`(Free Music Archive, CC 授权)
+- `backend/provider_bridge/internetarchive_source.py`(archive.org, 公共版权/独立厂牌/现场)
+
+接口实测(2026-12-11):
+- **FMA**: 搜索 `GET /search?quicksearch=&pageSize=20&page=1`(pageSize 只认 20,
+  传别的会 302 回 20), 每行内嵌 `data-track-info='{...}'`, 含 id/url/title/artistName;
+  音频直链 `fileUrl` 只在**曲目页**的同一段 JSON 里, 在 files.freemusicarchive.org,
+  实测 206 + Accept-Ranges。搜索页的 `downloadUrl` 要登录(302 到 /login), **不能用**。
+  所以 FMA 的歌曲 id 就是曲目页 URL, 取址时回页面解析。
+- **Internet Archive**: `advancedsearch.php`(条目级检索) → `metadata/<identifier>`
+  → `download/<identifier>/<name>`(确定性直链, 实测 206)。同一首常同时有
+  original/derivative/Columbia Peaks/封面, 按格式权重只留最高一档; 歌曲 id 是
+  `identifier/文件名`。
+
+接入位置:
+- `core/providers.go`: `allProviderNames` + `defaultProviderNames` + 简介 + 域名识别 +
+  `GetOriginalLink` 特判。进默认扇出是因为**前端没有源勾选 UI**, 不进默认用户就用不到;
+  前台靠"主力源早退"不会被它们拖住, 慢的部分进 `pending_sources` 后台补齐。
+- `core/provider_bridge.go`: `providerBridgeSources` + `providerResolveByIDSources`
+  (两者都必须走按 ID 取址, 因为搜索结果里 URL 可以为空)。
+- `providerLyrics` 对这两源**直接返回无歌词**: 否则会落到按歌名搜索,
+  对 IA 等于每取一次歌词白跑"检索 + 最多 8 个 metadata"。
+
+边界(不要误判为 bug):
+- archive.org 国内通常要过代理(NAS 的 mihomo 已覆盖); 访问不通只影响它自己。
+- IA 的"整场演唱会/3 小时合集"可能几百 MB, 而 Melodex 下载是**整段读进内存**,
+  所以 `normalize_files` 跳过 >300MB 的文件(流式播放不受限, 只是不进搜索候选)。
+- 两源都没有歌词; FMA 的许可是逐首 CC(部分禁商用/改编), 仅自用。
+- 门禁: Python 22 项(`tests/test_fma_source.py` / `tests/test_internetarchive_source.py`)、
+  Go 契约(`core/provider_catalog_fma_test.go`)、前端 `sourceLabels` 门禁已登记两源。
+  真实端到端已验证: 搜索 20 首、按 ID 取址、`GetDownloadFunc` 全通。
 
 ### 其他源"扫码登录 / 会员校验"的可行方案与工作量
 - **会员校验**(`provider_bridge/account.py` → `/v1/account/verify` → `core.BuildCookieStatusDetail`): 目前只有

@@ -27,6 +27,8 @@ assert.match(sourceLabelsSrc, /SOURCE_SHORT_LABELS/, '必须有短名映射表')
 const REQUIRED_SOURCES = [
   'netease', 'qq', 'qq_mobile', 'qq_connect', 'qq_wx',
   'kugou', 'kuwo', 'migu', 'qianqian', 'bilibili', 'soda', 'local',
+  // 2026-12 新增的公开 CC / 公有领域源(sidecar 原生实现)。
+  'fma', 'internetarchive',
 ];
 for (const source of REQUIRED_SOURCES) {
   assert.match(
@@ -46,6 +48,8 @@ const FULL_LABELS = {
   qianqian: '千千音乐',
   bilibili: '哔哩哔哩',
   soda: '汽水音乐',
+  fma: 'Free Music Archive',
+  internetarchive: 'Internet Archive',
 };
 const SHORT_LABELS = {
   netease: '网易',
@@ -56,6 +60,8 @@ const SHORT_LABELS = {
   qianqian: '千千',
   bilibili: 'B站',
   soda: '汽水',
+  fma: 'FMA',
+  internetarchive: 'Archive',
 };
 for (const key of Object.keys(SHORT_LABELS)) {
   assert.ok(

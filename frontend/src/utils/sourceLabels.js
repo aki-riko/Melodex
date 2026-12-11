@@ -10,6 +10,8 @@ const SOURCE_LABELS = {
   qianqian: '千千音乐',
   bilibili: '哔哩哔哩',
   soda: '汽水音乐',
+  fma: 'Free Music Archive',
+  internetarchive: 'Internet Archive',
   local: '本地音乐',
 };
 
@@ -31,6 +33,8 @@ const SOURCE_SHORT_LABELS = {
   qianqian: '千千',
   bilibili: 'B站',
   soda: '汽水',
+  fma: 'FMA',
+  internetarchive: 'Archive',
   local: '本地',
 };
 

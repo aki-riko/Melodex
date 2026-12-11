@@ -79,7 +79,7 @@ jobs:
             description: "Melodex Provider sidecar(固定 musicdl 快照 + Melodex 自有平台适配)"
             smoke: |
               set -e
-              python -c 'import provider_bridge, provider_bridge.server, provider_bridge.app, provider_bridge.qq_source, provider_bridge.qq_qrc, provider_bridge.qq_login, provider_bridge.netease_source, provider_bridge.kugou_lyric'
+              python -c 'import provider_bridge, provider_bridge.server, provider_bridge.app, provider_bridge.qq_source, provider_bridge.qq_qrc, provider_bridge.qq_login, provider_bridge.netease_source, provider_bridge.kugou_lyric, provider_bridge.fma_source, provider_bridge.internetarchive_source'
               test -f third_party/charles-musicdl/LICENSE
               echo "OK: provider 模块与固定快照均在位"
 

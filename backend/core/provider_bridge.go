@@ -53,8 +53,8 @@ const (
 )
 
 var providerBridgeSources = map[string]struct{}{
-	"apple": {}, "bilibili": {}, "fivesing": {}, "jamendo": {},
-	"joox": {}, "kugou": {}, "kuwo": {}, "migu": {},
+	"apple": {}, "bilibili": {}, "fivesing": {}, "fma": {}, "internetarchive": {},
+	"jamendo": {}, "joox": {}, "kugou": {}, "kuwo": {}, "migu": {},
 	"netease": {}, "qianqian": {}, "qq": {}, "soda": {},
 }
 
@@ -378,8 +378,12 @@ func providerDownloadURL(source string, song *providermodel.Track) (string, erro
 // 数字 id)。歌单/专辑里的歌本就知道 ID, 走这条路径可以完全绕开"按歌名搜索"——
 // 批量下载十几首时那串搜索会在几秒内触发上游限流(QQ code=2001 / 网易 405),
 // 表现为部分歌下载失败(2026-12 生产事故)。
+//
+// fma / internetarchive 同样必须走按 ID 取址: fma 的 ID 是曲目页 URL(直链藏在页面
+// JSON 里), internetarchive 的 ID 是 identifier/文件名(直链可确定性拼接)。它们的
+// 搜索结果里 URL 可以为空, 走"搜索→命中"的原路径反而解析不到地址。
 var providerResolveByIDSources = map[string]struct{}{
-	"qq": {}, "netease": {},
+	"qq": {}, "netease": {}, "fma": {}, "internetarchive": {},
 }
 
 // ResolveProviderMedia 解析一首歌的播放地址。
@@ -469,6 +473,12 @@ func resolveProviderMediaByID(source string, song *providermodel.Track, cookie s
 }
 
 func providerLyrics(source string, song *providermodel.Track) (string, error) {
+	// fma / internetarchive 是纯音频库(CC / 公有领域录音), 上游没有任何歌词数据。
+	// 必须在这里直接返回: 落到下面的 resolveProviderSong 等于每取一次歌词就白跑
+	// 一整次搜索 —— 对 IA 尤其贵(检索 + 最多 8 个 metadata 请求)。
+	if source == "fma" || source == "internetarchive" {
+		return "", errors.New("provider has no lyrics for this source")
+	}
 	// Search responses already contain the provider lyric when the sidecar was
 	// able to fetch it. Reuse that payload instead of replacing richer verbatim
 	// lyrics with a second, line-level request.

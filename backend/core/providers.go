@@ -32,7 +32,7 @@ type UserProfilePlaylistsFunc func(userID string, page, limit int) ([]model.Remo
 type UserSearchFunc func(keyword string) ([]model.RemoteUser, error)
 
 var (
-	allProviderNames        = []string{"netease", "qq", "kugou", "kuwo", "migu", "fivesing", "jamendo", "joox", "qianqian", "soda", "bilibili", "apple"}
+	allProviderNames = []string{"netease", "qq", "kugou", "kuwo", "migu", "fivesing", "jamendo", "joox", "qianqian", "soda", "bilibili", "apple", "fma", "internetarchive"}
 	collectionProviderNames = []string{"netease", "qq", "kugou", "kuwo", "migu"}
 	// defaultProviderNames 是歌曲搜索默认扇出的源。apple 已从中摘除(2026-09):
 	// 实测其上游已变(快照正则写死旧 JWT 头 (?=eyJh), Apple 改发 eyJ0 开头), 每次搜索
@@ -40,7 +40,12 @@ var (
 	// Apple Music 登录态(media-user-token)时拿到的也只是 AudioPrev 试听片段, 会让搜索结果
 	// 混入"验活能过、实际只有试听"的假候选。仍保留在 allProviderNames/bridge 白名单里,
 	// 需要时(如拿到 Apple 会员登录态)可显式指定 sources=apple 重新启用。
-	defaultProviderNames = []string{"netease", "qq", "kugou", "kuwo", "migu", "qianqian", "soda"}
+	//
+	// fma / internetarchive 是 2026-12 新增的合法 CC / 公有领域源(sidecar 原生实现):
+	// 它们不依赖登录会员, 常有真 FLAC。加入默认扇出是因为前端没有源勾选 UI ——
+	// 不进默认名单用户就完全用不到。两者都很慢(尤其 archive.org 国内要过代理),
+	// 但搜索链路有"主力源早退 + 后台补齐", 前台不会被它们拖住。
+	defaultProviderNames = []string{"netease", "qq", "kugou", "kuwo", "migu", "qianqian", "soda", "fma", "internetarchive"}
 	// recommendProviderNames:能返回"推荐歌单"的源。
 	// migu 于 2026-08-15 的 b681335(歌单流程迁移到 sidecar)时被漏掉,
 	// 但 provider_bridge/platforms/migu.py 其实有 recommend()(走 search_playlist("华语")),
@@ -61,6 +66,7 @@ var (
 	cookieSourceNames    = []string{"netease", "qq", "kugou", "kuwo", "migu", "bilibili", "soda"}
 	providerDescriptions = map[string]string{
 		"apple": "Apple Music", "bilibili": "Bilibili", "fivesing": "5sing",
+		"fma": "Free Music Archive (CC)", "internetarchive": "Internet Archive",
 		"jamendo": "Jamendo (CC)", "joox": "JOOX", "kugou": "酷狗音乐",
 		"kuwo": "酷我音乐", "migu": "咪咕音乐", "netease": "网易云音乐",
 		"qianqian": "千千音乐", "qq": "QQ音乐", "soda": "汽水音乐",
@@ -399,6 +405,9 @@ var providerDomainRules = []providerDomainRule{
 	{provider: "qianqian", domains: []string{"91q.com"}},
 	{provider: "jamendo", domains: []string{"jamendo.com"}},
 	{provider: "apple", domains: []string{"music.apple.com", "itunes.apple.com"}},
+	// fma / internetarchive: sidecar 原生实现的合法 CC / 公有领域源。
+	{provider: "fma", domains: []string{"freemusicarchive.org"}},
+	{provider: "internetarchive", domains: []string{"archive.org"}},
 }
 
 func DetectSource(link string) string {
@@ -453,6 +462,21 @@ func GetOriginalLink(source, id, contentType string) string {
 	}
 	if source == "bilibili" {
 		return "https://www.bilibili.com/video/" + id
+	}
+	if source == "fma" {
+		// fma 的歌曲 id 就是曲目页 URL(取址必须回到页面解析 fileUrl)。
+		if contentType == "song" && strings.HasPrefix(id, "https://freemusicarchive.org/") {
+			return id
+		}
+		return ""
+	}
+	if source == "internetarchive" && contentType == "song" {
+		// id = identifier/文件名; 条目详情页只取 identifier。
+		identifier, _, _ := strings.Cut(id, "/")
+		if identifier == "" {
+			return ""
+		}
+		return "https://archive.org/details/" + identifier
 	}
 	if source == "fivesing" {
 		if contentType == "playlist" {
