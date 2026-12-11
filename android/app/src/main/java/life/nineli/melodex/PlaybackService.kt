@@ -20,6 +20,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -217,6 +218,22 @@ class PlaybackService : MediaSessionService() {
             // ExoPlayer.Builder 没有 setAudioSink/setAudioProcessorChain 入口, 只能从
             // RenderersFactory.buildAudioSink 这个 protected 钩子挂进去。
             .setRenderersFactory(DownmixRenderersFactory(this))
+            // 拖动进度后的「顿一下才继续播放」来自 ExoPlayer 的默认重缓冲阈值:
+            // DefaultLoadControl 要求缓冲到 5000ms 才恢复播放(见 media3 的
+            // DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)。音频码率 128~900kbps,
+            // 这 5 秒数据在网络上要几百毫秒到一两秒才攒够,听感就是"停一下"。
+            // 这里把「起播」降到 1s、「seek/重缓冲后起播」降到 1.2s:音频很小,
+            // 攒 1 秒数据的成本远低于停 5 秒;真要断供还有后面的缓冲兜着。
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        /* minBufferMs = */ 15_000,
+                        /* maxBufferMs = */ 50_000,
+                        /* bufferForPlaybackMs = */ 1_000,
+                        /* bufferForPlaybackAfterRebufferMs = */ 1_200,
+                    )
+                    .build(),
+            )
             .build()
             .apply {
             setAudioAttributes(

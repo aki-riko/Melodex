@@ -1729,6 +1729,13 @@ chunked;现在 `[stream-range] probe failed` 会记录失败原因(status/conten
 并用 `data/cache/streams` 本地缓存兜底(Range 探测失败且 `stream=1` 时先整首落盘,
 再用 `ServeContent`)——同样保证 CL + 206。首次播放会多等一次完整下载(通常 2~4 秒)。
 
+**拖动后的「顿一下才继续播放」**(2026-12-12):ExoPlayer 的 `DefaultLoadControl`
+默认要求缓冲 **5000ms**(`bufferForPlaybackAfterRebufferMs`)才从 seek/重缓冲恢复播放;
+音频码率 128~900kbps,这 5 秒数据在网络上要几百毫秒到一两秒,听感就是"停一下"。
+已在 `PlaybackService.onCreate` 里 `setLoadControl`:`bufferForPlaybackMs` 1s、
+`bufferForPlaybackAfterRebufferMs` 1.2s(min 15s / max 50s 不变),起播也会更快。
+**这是原生改动,必须发新 APK 才生效**;真机复验前不要声称"已优化"。
+
 ## 测试与验证纪律(重要)
 
 - 后端改动:`go build ./cmd/melodex` + `go test ./internal/web/ ./core/ ./internal/provider/...`,**零回归**才提交。
