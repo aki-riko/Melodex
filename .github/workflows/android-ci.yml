@@ -145,6 +145,9 @@ jobs:
           npm run test:provider-contract
           npm run test:lyric-single-source
           npm run test:row-listeners
+          # 歌单取数/移除边界(2026-12):同一歌单只发 1 次请求,且平台导入歌单里
+          # 平台自带的歌不出行内「移除」(没有本地明细行,点了必然 400)。
+          npm run test:collection-route
           # 搜索补全：锁「两处搜索框都必须真的接线」。2026-11-28 用户报
           # 「补全只在这里做了，底下搜索页面的搜索框完全没用上」—— 顶部搜索栏
           # 有联想，找歌页自己的搜索框连 useSearchSuggestions 都没调用过，

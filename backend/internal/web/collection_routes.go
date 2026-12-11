@@ -129,7 +129,9 @@ func mergeImportedCollectionRoute(c *gin.Context, imported *Collection, targetID
 		return
 	}
 	if target.isImported() {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "外部导入歌单/专辑不保存歌曲明细，不能作为合并目标"})
+		// 导入歌单现在可以存本地加的歌,但「合并」写入的是成批的平台曲目副本,
+		// 语义上应该进自建歌单;前端合并目标选择器同样只列自建歌单。
+		c.JSON(http.StatusBadRequest, gin.H{"error": "平台导入歌单不能作为合并目标，请选择自建歌单"})
 		return
 	}
 	tracks, err := loadImportedCollectionSongs(imported)
@@ -225,8 +227,13 @@ type collectionSongInput struct {
 }
 
 func addCollectionSongRoute(c *gin.Context) {
-	collection, ok := writableCollectionForRoute(c, "外部导入歌单/专辑不保存歌曲明细，不能直接加入歌曲")
-	if !ok {
+	// 平台导入(引用型)歌单同样允许加歌:加进来的歌落在 saved_songs,与平台实时曲目
+	// 合并展示(见 importedCollectionSongsJSON)。此前这里走 writableCollectionForRoute
+	// 直接 400「不保存歌曲明细」,而「加入歌单」弹窗把导入歌单也列了出来 —— 用户点了
+	// 只会得到一句看不懂的报错(2026-12 用户报「咋回事」的那张截图)。
+	collection, err := loadOwnedCollection(c.Param("id"), currentUserID(c))
+	if err != nil || collection == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "歌单不存在"})
 		return
 	}
 	var input collectionSongInput
@@ -234,7 +241,7 @@ func addCollectionSongRoute(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误，缺少 id 或 source"})
 		return
 	}
-	_, err := saveSongToManualCollection(collection.ID, model.Track{
+	_, err = saveSongToManualCollection(collection.ID, model.Track{
 		ID: input.SongID, Source: input.Source, Name: input.Name, Artist: input.Artist,
 		Album: input.Album, AlbumID: input.AlbumID, Cover: input.Cover,
 		Duration: input.Duration,
@@ -260,11 +267,17 @@ type collectionSongDeleteInput struct {
 
 var errInvalidBatchCollectionDelete = errors.New("批量取消收藏需要提供每首歌的 id 和 source")
 
+// errPlatformSongNotRemovable: 平台导入歌单里的歌由平台实时提供,本地没有明细行可删。
+// 只有用户自己加进来的歌(有 saved_songs 行)才能从这里移除。
+var errPlatformSongNotRemovable = errors.New("平台歌单自带的歌曲不能在 Melodex 里移除，只有你加进来的歌可以移除")
+
 func deleteCollectionSongsRoute(c *gin.Context) {
-	collection, ok := writableCollectionForRoute(c, "外部导入歌单/专辑没有本地歌曲明细可删除")
-	if !ok {
+	collection, err := loadOwnedCollection(c.Param("id"), currentUserID(c))
+	if err != nil || collection == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "歌单不存在"})
 		return
 	}
+	imported := collection.isImported()
 	var input collectionSongDeleteInput
 	if strings.Contains(c.GetHeader("Content-Type"), "application/json") && c.Request.ContentLength != 0 {
 		if err := c.ShouldBindJSON(&input); err != nil {
@@ -273,8 +286,8 @@ func deleteCollectionSongsRoute(c *gin.Context) {
 		}
 	}
 	if len(input.Songs) > 0 {
-		if err := deleteCollectionSongBatch(collection.ID, input); err != nil {
-			if errors.Is(err, errInvalidBatchCollectionDelete) {
+		if err := deleteCollectionSongBatch(collection.ID, input, imported); err != nil {
+			if errors.Is(err, errInvalidBatchCollectionDelete) || errors.Is(err, errPlatformSongNotRemovable) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			} else {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "删除失败"})
@@ -290,8 +303,13 @@ func deleteCollectionSongsRoute(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "需要通过 query 传递 id 和 source"})
 		return
 	}
-	if err := deleteSavedSong(db, collection.ID, songID, source); err != nil {
+	deleted, err := deleteSavedSong(db, collection.ID, songID, source)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除失败"})
+		return
+	}
+	if imported && deleted == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": errPlatformSongNotRemovable.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -311,7 +329,7 @@ func writableCollectionForRoute(c *gin.Context, importedMessage string) (*Collec
 	}
 }
 
-func deleteCollectionSongBatch(collectionID uint, input collectionSongDeleteInput) error {
+func deleteCollectionSongBatch(collectionID uint, input collectionSongDeleteInput, imported bool) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		for _, song := range input.Songs {
 			songID := strings.TrimSpace(song.SongID)
@@ -319,17 +337,22 @@ func deleteCollectionSongBatch(collectionID uint, input collectionSongDeleteInpu
 			if songID == "" || source == "" {
 				return errInvalidBatchCollectionDelete
 			}
-			if err := deleteSavedSong(tx, collectionID, songID, source); err != nil {
+			deleted, err := deleteSavedSong(tx, collectionID, songID, source)
+			if err != nil {
 				return err
+			}
+			if imported && deleted == 0 {
+				return errPlatformSongNotRemovable
 			}
 		}
 		return nil
 	})
 }
 
-func deleteSavedSong(connection *gorm.DB, collectionID uint, songID, source string) error {
-	return connection.Where(
+func deleteSavedSong(connection *gorm.DB, collectionID uint, songID, source string) (int64, error) {
+	result := connection.Where(
 		"collection_id = ? AND song_id = ? AND source = ?",
 		collectionID, songID, source,
-	).Delete(&SavedSong{}).Error
+	).Delete(&SavedSong{})
+	return result.RowsAffected, result.Error
 }

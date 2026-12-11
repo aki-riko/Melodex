@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,7 +194,15 @@ func TestCollectionMetadataBackfillContract(t *testing.T) {
 	}
 }
 
-func TestImportedCollectionReadOnlyContract(t *testing.T) {
+// TestImportedCollectionAcceptsLocalAdditionsContract 锁「导入歌单可以往里加歌」。
+//
+// 2026-12 之前这条测试断言 POST/DELETE 一律 400(导入歌单纯只读)。用户从「加入歌单」
+// 点平台导入的歌单,只得到一句"外部导入歌单/专辑不保存歌曲明细,不能直接加入歌曲"
+// (报错截图见 AGENTS.md)。现在的契约:
+//   - 本地加的歌落在 saved_songs,读取时与平台实时曲目合并;
+//   - 本地加的歌排在前面,与平台曲目重复(同 source+song_id)时只展示平台那条;
+//   - 平台自带的歌没有本地明细行,删除时 400 并说清楚原因。
+func TestImportedCollectionAcceptsLocalAdditionsContract(t *testing.T) {
 	initCollectionDBForTest(t)
 	collection := Collection{UserID: testUserID, Name: "Imported Playlist", Kind: collectionKindImported, ContentType: collectionContentPlaylist, Source: "qq", ExternalID: "playlist-1", TrackCount: 2}
 	if err := db.Create(&collection).Error; err != nil {
@@ -214,22 +223,60 @@ func TestImportedCollectionReadOnlyContract(t *testing.T) {
 	t.Cleanup(func() { playlistDetailFuncProvider = previous })
 	router := newCollectionTestRouter()
 	path := fmt.Sprintf("%s/collections/%d/songs", RoutePrefix, collection.ID)
-	recorder := performCollectionRequest(router, http.MethodGet, path, nil)
-	var tracks []map[string]interface{}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &tracks); err != nil || recorder.Code != http.StatusOK || len(tracks) != 2 || tracks[0]["id"] != "song-1" {
-		t.Fatalf("live imported tracks = %#v, status=%d, err=%v", tracks, recorder.Code, err)
-	}
-	for _, request := range []struct {
-		method, path string
-		body         []byte
-	}{
-		{http.MethodPost, path, []byte(`{"id":"song-1","source":"qq","name":"Song One"}`)},
-		{http.MethodDelete, path + "?id=song-1&source=qq", nil},
-	} {
-		recorder = performCollectionRequest(router, request.method, request.path, request.body)
-		if recorder.Code != http.StatusBadRequest {
-			t.Fatalf("%s imported mutation status = %d", request.method, recorder.Code)
+
+	readSongs := func() []map[string]interface{} {
+		t.Helper()
+		recorder := performCollectionRequest(router, http.MethodGet, path, nil)
+		var tracks []map[string]interface{}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &tracks); err != nil || recorder.Code != http.StatusOK {
+			t.Fatalf("read imported tracks status=%d body=%s err=%v", recorder.Code, recorder.Body.String(), err)
 		}
+		return tracks
+	}
+
+	if tracks := readSongs(); len(tracks) != 2 || tracks[0]["id"] != "song-1" || tracks[0]["db_id"] != nil {
+		t.Fatalf("live imported tracks = %#v, want 2 platform tracks without db_id", tracks)
+	}
+
+	// 加一首平台没有的歌 → 200,并且排在最前面(与自建歌单「新加的在前」一致)。
+	recorder := performCollectionRequest(router, http.MethodPost, path, []byte(`{"id":"song-3","source":"qq","name":"Local Pick"}`))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("add to imported collection status = %d, body=%s", recorder.Code, recorder.Body.String())
+	}
+	if tracks := readSongs(); len(tracks) != 3 || tracks[0]["id"] != "song-3" || tracks[0]["db_id"] == nil {
+		t.Fatalf("tracks after local add = %#v, want local song-3 first with db_id", tracks)
+	}
+
+	// 加一首平台已有的歌 → 不报错(幂等),但展示上不重复。
+	recorder = performCollectionRequest(router, http.MethodPost, path, []byte(`{"id":"song-1","source":"qq","name":"Song One"}`))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("duplicate add status = %d, body=%s", recorder.Code, recorder.Body.String())
+	}
+	if tracks := readSongs(); len(tracks) != 3 || tracks[1]["id"] != "song-1" || tracks[1]["db_id"] != nil {
+		t.Fatalf("tracks after duplicate add = %#v, want platform song-1 once (platform entry wins)", tracks)
+	}
+
+	// 平台自带的歌删不掉:没有本地明细行,必须明确拒绝而不是假装成功。
+	for _, request := range []struct {
+		name, path string
+		body       []byte
+	}{
+		{"query", path + "?id=song-2&source=qq", nil},
+		{"batch", path, encodeBatchDeleteContractBody(t, [][2]string{{"song-2", "qq"}})},
+	} {
+		recorder = performCollectionRequest(router, http.MethodDelete, request.path, request.body)
+		if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "平台歌单") {
+			t.Fatalf("delete platform song (%s) status/body = %d/%s, want 400 with reason", request.name, recorder.Code, recorder.Body.String())
+		}
+	}
+
+	// 本地加的歌可以删,删完回到平台原始两首。
+	recorder = performCollectionRequest(router, http.MethodDelete, path, encodeBatchDeleteContractBody(t, [][2]string{{"song-3", "qq"}}))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("delete local song status = %d, body=%s", recorder.Code, recorder.Body.String())
+	}
+	if tracks := readSongs(); len(tracks) != 2 || tracks[0]["id"] != "song-1" {
+		t.Fatalf("tracks after removing local song = %#v, want platform list only", tracks)
 	}
 }
 

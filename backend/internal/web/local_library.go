@@ -346,8 +346,9 @@ func markAlreadyAddedLocalTracks(collectionID string, userID uint, tracks []*loc
 }
 
 func localTrackMarkingCollection(collectionID string, userID uint) *Collection {
+	// 导入(引用型)歌单也允许加本地音乐,所以「已加入」标记同样要对它生效。
 	collection, err := loadOwnedCollection(collectionID, userID)
-	if err != nil || collection == nil || collection.isImported() {
+	if err != nil || collection == nil {
 		return nil
 	}
 	return collection

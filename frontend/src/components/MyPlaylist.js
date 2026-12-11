@@ -216,6 +216,10 @@ export default function MyPlaylist() {
   const collectionLabel = collectionKind === 'favorite' ? '我喜欢' : '歌单';
   const rowRemoveTitle = collectionKind === 'favorite' ? '取消喜欢' : '从歌单移除';
   const rowRemoveHint = collectionKind === 'favorite' ? '只从我喜欢里移除' : '只从当前歌单移除';
+  // 平台导入(引用型)歌单里,平台曲目是后端实时从平台拉来的(没有 db_id),
+  // 本地只存「你额外加进来的歌」(有 db_id)。平台曲目在 Melodex 里没有可删的明细行,
+  // 所以只给本地加入的那些出行内「移除」——否则点了必然 400。
+  const rowRemovable = (song) => collectionKind !== 'imported' || song?.db_id != null;
 
   return (
     <div>
@@ -346,7 +350,7 @@ export default function MyPlaylist() {
                 isPaused={isPaused}
                 onTogglePlayback={togglePlay}
                 onShowLyric={songLyric.open}
-                onRemove={handleRemove}
+                onRemove={rowRemovable(song) ? handleRemove : undefined}
                 onFavoriteChange={handleRowFavoriteChange}
                 removeTitle={rowRemoveTitle}
                 removeHint={rowRemoveHint}

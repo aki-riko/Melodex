@@ -1454,6 +1454,33 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 
 从已登录平台(当前为网易云/QQ,以 `core.GetUserPlaylistSourceNames()` 为准)一键导入你创建/收藏的歌单。**引用型**:只存 `source+external_id`,打开时后端 `loadImportedCollectionSongs` 实时从平台拉曲目,导入瞬间完成、可在线听、也可整单/逐首下载到 NAS(复用 MyPlaylist 现有下载按钮)。
 
+### ★ 导入歌单也能「加入歌单」(2026-12 修「加入歌单失败:外部导入歌单/专辑不保存歌曲明细」)
+
+用户从搜索结果点「加入歌单」选了一个**平台导入的歌单**,只得到一句开发者术语的报错。根因是
+加歌弹窗把导入歌单也列了出来,而后端 `addCollectionSongRoute` 用 `writableCollectionForRoute`
+把 imported 一律 400。现在改成「支持往里加歌」:
+
+- **存储**:加进导入歌单的歌照常落 `saved_songs`(与自建歌单同一张表、同一个唯一索引),
+  平台曲目仍然每次打开实时拉取,**不需要迁移**已有导入歌单。
+- **合并展示**(`collection_service.go` 的 `importedCollectionSongsJSON`):本地加的歌排**前面**
+  (与自建歌单「新加的在前」一致,且首屏 60 行分页下新歌不会被挤到几百行之外);
+  与平台曲目重复(同 `source+song_id`)的本地行**不重复展示**,平台那条为准。
+  平台曲目保持平台返回顺序并照旧补副歌点位。
+- **删除边界**:平台自带的歌在本地没有明细行,删不掉 —— 单个 query 与批量 body 两条删除路径
+  都返回 400「平台歌单自带的歌曲不能在 Melodex 里移除」;只有本地加入的歌(有 `db_id`)能移除。
+  前端 `MyPlaylist` 因此按行判断 `onRemove`:导入歌单里只给 `db_id != null` 的行出行内「移除」,
+  否则点了必然 400。
+- **连带放开**:`addLocalMusicToCollectionRoute`(往歌单加本地音乐)与
+  `localTrackMarkingCollection`(本地音乐列表的「已加入」标记)同样允许导入歌单。
+- **仍是拒绝的**:改名/改封面(`updateCollectionRoute`)与「合并目标」
+  (`mergeImportedCollectionRoute`,前端合并选择器本来就只列自建歌单)。
+- **门禁**:Go `TestImportedCollectionAcceptsLocalAdditionsContract`(加歌 200 / 平台曲目在前
+  且无 db_id / 本地歌在前有 db_id / 重复加不重复展示 / 删平台曲目 400 / 删本地歌 200,
+  已做突变验证);前端 `npm run test:collection-route` 新增「导入歌单的移除边界」一条
+  (已做突变验证),并已接进 CI。
+- **未验证**:没有真机浏览器,弹窗与歌单页的实际观感仍需人工确认;结论来自源码与上述测试。
+
+
 - **后端能力**由 Charles Provider sidecar 的 `/v1/collections` 返回 `UserPlaylists` + `GetPlaylistSongs`;`POST /music/collections/import` 建 kind=imported 歌单并去重。
 - **新增路由 `GET /api/v1/user_playlists`**(`json_api.go`,userSecure 组需登录):复用 `loadPlaylistTabsJSON` + `userPlaylistsFuncProvider`(可替换以便测试,默认 `core.GetUserPlaylistsFunc`)按源返回 `{tabs:[{source,source_name,playlists,error}]}`。**不缓存**(依登录 cookie,跨用户/跨登录态会串)。未登录的源 `GetUserPlaylists` 自身返 error → 落 tab.Error,前端提示「去设置登录」。
 - **前端**:`musicdl.js` 的 `getUserPlaylists()` 拉列表;`collections.js` 的 `importPlaylist(playlist)` 把 `model.Playlist`(id/name/cover/creator/track_count/link)映射成 import body(content_type='playlist');`ImportPlaylistModal.js` 按源 tab 展示歌单卡片,点击导入,duplicate 提示已导入;Sidebar「+」菜单第三项「从平台导入歌单」。

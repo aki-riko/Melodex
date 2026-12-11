@@ -159,8 +159,11 @@ func writeLocalMusicDeleteError(c *gin.Context, err error) {
 }
 
 func addLocalMusicToCollectionRoute(c *gin.Context) {
-	collection, ok := writableCollectionForRoute(c, "外部导入歌单/专辑不支持直接添加本地音乐")
-	if !ok {
+	// 导入(引用型)歌单也允许加本地音乐 —— 与平台曲目合并展示,见
+	// importedCollectionSongsJSON;加进来的歌同样落在 saved_songs。
+	collection, err := loadOwnedCollection(c.Param("id"), currentUserID(c))
+	if err != nil || collection == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "歌单不存在"})
 		return
 	}
 	var request struct {

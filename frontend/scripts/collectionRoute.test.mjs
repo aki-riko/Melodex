@@ -251,6 +251,25 @@ check(() => {
   assert.doesNotMatch(myPlaylistCode, /state\.isFetching/, '不得用 isFetching 决定骨架 —— 复访后台校验时会闪');
 }, 'MyPlaylist 取数契约');
 
+// ---------------- D. 导入歌单的移除边界(2026-12) ----------------
+//
+// 平台导入(引用型)歌单现在允许「加入歌单」(本地加的歌落在 saved_songs,
+// 后端与平台实时曲目合并展示),但**平台自带的曲目**在本地没有明细行,删不掉。
+// 所以行内「移除」必须按行判断:导入歌单里只对本地加入的歌(有 db_id)出现,
+// 否则用户点了只会拿到 400。
+check(() => {
+  assert.match(
+    myPlaylistCode,
+    /collectionKind\s*!==\s*'imported'\s*\|\|\s*song\?\.db_id\s*!=\s*null/,
+    '导入歌单里平台曲目(没有 db_id)不得出行内「移除」—— 平台曲目没有本地明细行,点了必然 400',
+  );
+  assert.match(
+    myPlaylistCode,
+    /onRemove=\{rowRemovable\(song\)\s*\?\s*handleRemove\s*:\s*undefined\}/,
+    'SongRow 的 onRemove 必须按行判断(导入歌单只对本地加入的歌开放)',
+  );
+}, '导入歌单的移除边界');
+
 if (failures.length > 0) {
   console.error(`collectionRoute 契约测试失败 ${failures.length} 项:\n`);
   console.error(failures.join('\n'));

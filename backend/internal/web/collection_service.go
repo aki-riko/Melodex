@@ -22,8 +22,8 @@ func loadCollectionSongs(collection *Collection) ([]model.Track, error) {
 }
 
 func loadSavedSongs(collectionID uint) ([]model.Track, error) {
-	var rows []SavedSong
-	if err := db.Where("collection_id = ?", collectionID).Order("id DESC").Find(&rows).Error; err != nil {
+	rows, err := loadSavedSongRows(collectionID)
+	if err != nil {
 		return nil, err
 	}
 	tracks := make([]model.Track, 0, len(rows))
@@ -38,6 +38,12 @@ func loadSavedSongs(collectionID uint) ([]model.Track, error) {
 		})
 	}
 	return tracks, nil
+}
+
+func loadSavedSongRows(collectionID uint) ([]SavedSong, error) {
+	var rows []SavedSong
+	err := db.Where("collection_id = ?", collectionID).Order("id DESC").Find(&rows).Error
+	return rows, err
 }
 
 func saveSongToManualCollection(collectionID uint, song model.Track) (bool, error) {
@@ -153,29 +159,11 @@ func collectionSongsJSON(collection *Collection) ([]gin.H, error) {
 		return nil, errors.New("collection is nil")
 	}
 	if collection.isImported() {
-		tracks, err := loadImportedCollectionSongs(collection)
-		if err != nil {
-			return nil, err
-		}
-		warmQualityCache(tracks, 6)
-		// 导入歌单是**活数据**(每次打开都实时从平台拉), 平台的返回里同样没有副歌字段,
-		// 所以这里也要补 —— 否则从平台导入的歌单永远看不到标记。
-		chorusPoints := fillChorusForTracks(trackChorusIdentities(tracks))
-		response := make([]gin.H, 0, len(tracks))
-		for _, track := range tracks {
-			if point, ok := chorusPoints[chorusSourceKey(track.Source, track.ID)]; ok && point.Valid() {
-				if track.Extra == nil {
-					track.Extra = make(map[string]string, 2)
-				}
-				applyChorusToExtraMap(track.Extra, point)
-			}
-			response = append(response, remoteCollectionSongJSON(collection.ID, track))
-		}
-		return response, nil
+		return importedCollectionSongsJSON(collection)
 	}
 
-	var rows []SavedSong
-	if err := db.Where("collection_id = ?", collection.ID).Order("id DESC").Find(&rows).Error; err != nil {
+	rows, err := loadSavedSongRows(collection.ID)
+	if err != nil {
 		return nil, err
 	}
 	response := make([]gin.H, 0, len(rows))
@@ -208,6 +196,79 @@ func collectionSongsJSON(collection *Collection) ([]gin.H, error) {
 			Duration: row.Duration, Extra: extra,
 		})
 		response = append(response, savedCollectionSongJSON(*row, extra))
+	}
+	warmQualityCache(warmTracks, 6)
+	return response, nil
+}
+
+// importedCollectionSongsJSON 把「平台实时曲目」与「本地加进来的歌」合成一份列表。
+//
+// 2026-12 之前导入歌单是纯只读的(往里加歌直接 400,用户从「加入歌单」点平台导入的
+// 歌单只会看到一句"不保存歌曲明细")。现在允许往导入歌单加歌:加的歌落在 saved_songs
+// (与自建歌单同一张表、同一个唯一索引),平台曲目仍然实时拉取。合成规则:
+//   - 本地加的歌排在前面(与自建歌单「新加的在前」一致),按 id 倒序;
+//   - 与平台曲目重复(同 source+song_id)的本地行不重复展示 —— 平台那条才是歌单
+//     本身的内容,本地行只是"加过一次"的痕迹;
+//   - 平台曲目保持平台返回顺序,并照旧补副歌点位(平台返回里没有该字段)。
+func importedCollectionSongsJSON(collection *Collection) ([]gin.H, error) {
+	platformTracks, err := loadImportedCollectionSongs(collection)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := loadSavedSongRows(collection.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	platformKeys := make(map[string]struct{}, len(platformTracks))
+	for _, track := range platformTracks {
+		platformKeys[chorusSourceKey(track.Source, track.ID)] = struct{}{}
+	}
+	localRows := make([]SavedSong, 0, len(rows))
+	for index := range rows {
+		if _, duplicated := platformKeys[chorusSourceKey(rows[index].Source, rows[index].SongID)]; duplicated {
+			continue
+		}
+		localRows = append(localRows, rows[index])
+	}
+
+	identities := make([]chorusIdentity, 0, len(localRows)+len(platformTracks))
+	for index := range localRows {
+		row := &localRows[index]
+		identities = append(identities, chorusIdentity{
+			Source: row.Source, SongID: row.SongID, Name: row.Name, Artist: row.Artist,
+		})
+	}
+	for _, track := range platformTracks {
+		identities = append(identities, chorusIdentity{
+			Source: track.Source, SongID: track.ID, Name: track.Name, Artist: track.Artist,
+		})
+	}
+	chorusPoints := fillChorusForTracks(identities)
+
+	response := make([]gin.H, 0, len(localRows)+len(platformTracks))
+	warmTracks := make([]model.Track, 0, len(localRows)+len(platformTracks))
+	for index := range localRows {
+		row := &localRows[index]
+		extra := hydrateSavedSongAlbumMetadata(row, decodeSongExtraMap(row.Extra))
+		if point, ok := chorusPoints[chorusSourceKey(row.Source, row.SongID)]; ok && point.Valid() {
+			applyChorusToExtraMap(extra, point)
+		}
+		response = append(response, savedCollectionSongJSON(*row, extra))
+		warmTracks = append(warmTracks, model.Track{
+			ID: row.SongID, Source: row.Source, Name: row.Name, Artist: row.Artist,
+			Duration: row.Duration, Extra: extra,
+		})
+	}
+	for _, track := range platformTracks {
+		if point, ok := chorusPoints[chorusSourceKey(track.Source, track.ID)]; ok && point.Valid() {
+			if track.Extra == nil {
+				track.Extra = make(map[string]string, 2)
+			}
+			applyChorusToExtraMap(track.Extra, point)
+		}
+		response = append(response, remoteCollectionSongJSON(collection.ID, track))
+		warmTracks = append(warmTracks, track)
 	}
 	warmQualityCache(warmTracks, 6)
 	return response, nil
