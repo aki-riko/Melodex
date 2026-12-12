@@ -29,7 +29,10 @@ const searchCacheBackgroundRefreshRows = 20
 // 酷我来自 payInfo.refrain_start、网易来自 /api/song/chorus 批量接口)。同样是 payload
 // 形状变了 —— 不 bump 的话旧行会在 24h 内继续返回"没有副歌字段"的旧结果, 前端进度条上
 // 就一个标记都不出现, 看起来像新功能没生效(而不是没数据)。
-const searchRankingCacheVersion = "rank-v8"
+// rank-v9: 同名不同歌只保留主版本的原唱标记(pruneSameTitleOriginals, 2026-12-13)。
+// 序列化形状没变, 但缓存里的**徽章内容与顺序**会不同 —— 不 bump 的话旧行(TTL 24h)
+// 会继续带着指错歌的原唱徽章, 用户重搜同一个词也看不到修复, 会以为没部署成功。
+const searchRankingCacheVersion = "rank-v9"
 
 // native-v4: 网易接上了原生歌词片段检索(netease_source.py, type=1006), 歌词搜索结果
 // 的形状/来源都变了; 同理不 bump 的话旧行会在 24h 内继续返回"只有 QQ 命中 + 其余源歌名
