@@ -82,6 +82,29 @@ jobs:
               python -c 'import provider_bridge, provider_bridge.server, provider_bridge.app, provider_bridge.qq_source, provider_bridge.qq_qrc, provider_bridge.qq_login, provider_bridge.netease_source, provider_bridge.kugou_lyric, provider_bridge.fma_source, provider_bridge.internetarchive_source'
               test -f third_party/charles-musicdl/LICENSE
               echo "OK: provider 模块与固定快照均在位"
+          - image: melodex-soda-signer
+            dockerfile: backend/provider_bridge/soda_signer/Dockerfile
+            build_args: ""
+            # 镜像只含 Wine、官方 Node 与 signer.mjs；bdms.node 由部署方挂载，不在镜像里。
+            licenses: "AGPL-3.0"
+            description: "Melodex 汽水音乐签名服务(Wine + Windows 版 Node, bdms.node 需自行挂载)"
+            # CI 没有 bdms.node, 只能验证: Wine 能初始化 + node.exe 能在 Wine 里跑 + 缺二进制时明确拒绝启动。
+            smoke: |
+              set -e
+              export XDG_RUNTIME_DIR=/tmp/xdg-smoke
+              mkdir -p "$XDG_RUNTIME_DIR"
+              wineboot --init >/dev/null 2>&1
+              wineserver --wait
+              # Wine 下的 Node 打不开管道 stdout, 必须写文件
+              wine /opt/node/node.exe -v > /tmp/node-version.txt 2>&1
+              grep -q '^v' /tmp/node-version.txt
+              cat /tmp/node-version.txt
+              test -f /opt/soda-signer/signer.mjs
+              if MELODEX_SODA_TOKEN=x /opt/soda-signer/entrypoint.sh > /tmp/entry.log 2>&1; then
+                echo "缺少 bdms.node 时入口脚本应拒绝启动"; exit 1
+              fi
+              grep -q '缺少 /bdms/bdms.node' /tmp/entry.log
+              echo "OK: Wine + Node 可运行, 缺二进制时明确拒绝启动"
 
     steps:
       - name: Checkout

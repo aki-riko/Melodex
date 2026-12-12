@@ -1772,7 +1772,7 @@ chunked;现在 `[stream-range] probe failed` 会记录失败原因(status/conten
 >   在 110 上 `docker pull ghcr.io/aki-riko/melodex:edge` 与 `ghcr.io/aki-riko/melodex-provider:edge`
 >   → `docker compose up -d --no-build --no-deps provider melodex`;
 > - 110 的 `.env` 当前 `MELODEX_IMAGE=ghcr.io/aki-riko/melodex:edge`(切换前是 `melodex:latest`);
-> - compose 的增量配置写在 `docker-compose.override.yml`(含 Subsonic 与汽水签名服务地址);
+> - compose 的增量配置写在 `docker-compose.override.yml`(含 Subsonic;汽水签名服务改用 compose 的 `soda` profile);
 > - 110 的 SSH 别名是 `192.168.1.110`,`~/.ssh/config` 里配了专属密钥;
 >   **必须用 Windows OpenSSH**(`/c/Windows/System32/OpenSSH/ssh.exe`),Git Bash 自带 ssh
 >   读不到 Windows 的 agent,会报 `error in libcrypto: unsupported` 后 `Permission denied`。
@@ -2122,8 +2122,9 @@ X-Helios / X-Medusa = bdms.generateHttpSignatureHeaders(url, headerLines)
 签名由客户端自带的 `bdms.node`(N-API)+ `metasecml.dll` 生成,纯 Python 无法复刻。
 
 **实现**:
-- `backend/provider_bridge/soda_signer/` —— 独立 Node 签名服务(`signer.mjs` + `run-signer.ps1`),
-  **不含任何专有二进制**。绑定非回环地址必须设 token。
+- `backend/provider_bridge/soda_signer/` —— 独立 Node 签名服务(`signer.mjs`),
+  **Linux 容器里用 Wine 跑 Windows 版 Node**(`Dockerfile` + `entrypoint.sh`),
+  **不含任何专有二进制**。绑定非回环地址必须设 token。`run-signer.ps1` 只用于 Windows 调试。
 - `backend/provider_bridge/soda_source.py` —— 原生搜索/按 ID 取址/歌词:
   - 搜索 `GET /luna/pc/search/track`(签名) → `result_groups[].data[].entity.track`;
   - 取址 `GET /luna/pc/track_v2` → `track_player.url_player_info` → `PlayInfoList`
@@ -2136,13 +2137,24 @@ X-Helios / X-Medusa = bdms.generateHttpSignatureHeaders(url, headerLines)
 - 播放/下载解密链路**本来就有**(`core/soda_decrypt.go`、`serveSodaTrack`、
   `openSodaPlaybackSegmentInput`、`fetchTrackAudio`),本次没动。
 
-**部署(用户自备二进制)**:
-1. 在 Windows 机器上从官方客户端 `resources/app.asar.unpacked/` 复制 `bdms.node` +
-   `metasecml.dll` 到 `soda_signer/`;
-2. `$env:MELODEX_SODA_TOKEN='...'; .\run-signer.ps1 -HostIp 0.0.0.0 -Port 8765`;
-3. NAS 的 `.env` 设 `MELODEX_SODA_SIGNER_URL=http://<Windows LAN IP>:8765` 与
-   `MELODEX_SODA_SIGNER_TOKEN=...`,重启 provider。
+**部署(compose `soda` profile,用户自备二进制)**:
+1. 从官方客户端 `resources/app.asar.unpacked/` 复制 `bdms.node` + `metasecml.dll`
+   到 NAS 的 `MELODEX_SODA_BDMS_DIR`(默认 `./data/soda-bdms`,只读挂载);
+2. `.env` 设 `MELODEX_SODA_SIGNER_TOKEN=<随机串>` 与 `MELODEX_SODA_SIGNER_URL=http://soda-signer:8765`;
+3. `docker compose --profile soda up -d soda-signer`,再重建 provider。
+signer 不映射宿主端口,只有 compose 网络内的 provider 能访问;`device.json` 存在
+`soda_signer_state` 卷,重建容器不换设备号。镜像 `ghcr.io/aki-riko/melodex-soda-signer`
+由 `docker-publish.yml` 发布(约 1.5GB,主要是 Wine)。
 未配置时汽水源抛 `SodaSignerUnavailable`,**不再静默返回空列表**(否则会被读成"这个词没歌")。
+
+**Wine 容器的三个坑(2026-12-12 实测踩到)**:
+- **Wine 下的 Node 打不开管道类型的 stdout/stderr**,启动即 `Error: open EBADF`。
+  docker 日志恰好是管道,所以入口脚本让 Node 写文件、`tail -F` 转到容器日志。
+  CI 冒烟里跑 `wine node.exe -v` 也必须重定向到文件。
+- Wine 前缀(772MB)几乎全是 `/usr/lib/.../wine` 的复制品,**不要在构建期 `wineboot`**:
+  打进镜像会从 1.5GB 涨到 2.6GB;改为首次启动初始化(实测 7 秒,健康检查约 9 秒转 healthy)。
+- compose 里**不能用 `${VAR:?}` 给 profile 服务做必填校验**:compose 先插值再筛 profile,
+  会把没启用汽水的默认部署也拦下。缺 token 由入口脚本拒绝启动。
 
 **门禁**:
 - Python `provider_bridge/tests/test_soda_source.py`(12 项):未配置必须抛错 / 搜索结果解析 /
@@ -2154,12 +2166,14 @@ X-Helios / X-Medusa = bdms.generateHttpSignatureHeaders(url, headerLines)
 `AudioDecryptor` 解密后 `ffprobe` 识别 m4a、时长 237.35s(与搜索结果 237s 一致)。
 歌词 KRC 转换后 31 行逐字 LRC。
 
-**生产部署(2026-12-12,110)**: provider 的 `docker-compose.override.yml` 设
-`MELODEX_SODA_SIGNER_URL=http://192.168.1.8:8765`(token 同 `MELODEX_SODA_SIGNER_TOKEN`);
-签名服务跑在 Windows 开发机,从 110 实测 `/health` 可达。生产实测:搜索 5 首全部带
-url + play_auth、`/v1/resolve` 返回 m4a + play_auth、`/v1/lyric` 返回逐字 LRC。
-**签名服务不在 NAS 上**(bdms.node 是 Windows 原生模块),Windows 机器关机时汽水源会
-报「签名服务不可达」,其他源不受影响。
+**容器化端到端(2026-12-12,本机 Docker,Wine 10.0 + Node 24.18.0)**:
+compose 内网里 Linux provider 代码调容器化 signer,真实上游搜索「晴天/七里香/稻香」
+各 5 首全部可播(1.4~1.8s),按 ID 取址 m4a + play_auth,歌词 3720 字节;
+删除容器重建后 device_id 不变;缺二进制/缺 token 时入口脚本明确报错退出。
+
+**生产过渡态(2026-12-12)**:签名服务曾临时跑在一台 Windows 机器上,provider 经
+`docker-compose.override.yml` 指向它。切到容器后应改为 `http://soda-signer:8765`
+并去掉 override 里的旧地址(具体地址不记在公开仓库)。
 
 **边界**:
 - 签名与 device_id 绑定,`device.json` 删掉会换新身份;上游改协议需跟着升级 `bdms.node`。

@@ -85,3 +85,5 @@ frontend/*.png
 .tmp-*
 /_probe*.cjs
 /_probe*.mjs
+# 本地临时目录：逆向用的官方安装包、bdms.node 等专有二进制会放在这里，绝不能进公开仓库。
+/.claude/tmp/

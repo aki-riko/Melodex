@@ -31,6 +31,8 @@ function option(name, fallback = '') {
 
 const bdmsDir = path.resolve(option('bdms', scriptDir))
 const bdmsFile = bdmsDir.endsWith('.node') ? bdmsDir : path.join(bdmsDir, 'bdms.node')
+// device.json 默认写在 bdms 同目录；容器里 bdms 只读挂载，用 --state-dir 指到可写卷。
+const stateDir = path.resolve(option('state-dir', path.dirname(bdmsFile)))
 const host = option('host', '127.0.0.1')
 const port = Number(option('port', '8765'))
 const token = option('token')
@@ -47,7 +49,7 @@ if (!isLoopback && !token) {
 }
 
 function loadOrCreateDeviceId() {
-  const fileName = path.join(path.dirname(bdmsFile), 'device.json')
+  const fileName = path.join(stateDir, 'device.json')
   try {
     const parsed = JSON.parse(fs.readFileSync(fileName, 'utf8'))
     if (parsed && parsed.device_id) return String(parsed.device_id)

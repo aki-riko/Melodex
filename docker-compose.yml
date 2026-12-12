@@ -39,11 +39,9 @@ services:
       # 需要填宿主在 LAN 上的地址(如 http://192.168.1.99:7890)。
       # 只作用于这两个海外源, 不影响网易/QQ 等国内源。
       MELODEX_PROVIDER_FOREIGN_PROXY: ${MELODEX_PROVIDER_FOREIGN_PROXY:-}
-      # 汽水音乐签名服务(可选): 汽水 2026-08 起给 /luna/* 加了字节签名校验,
-      # 签名必须由官方客户端的 bdms.node 生成 —— bdms.node 是 Windows 原生模块,
-      # 跑不进 Linux 容器, 所以在你的 Windows 机器上运行 soda_signer/ (见
-      # backend/provider_bridge/soda_signer/README.md), 这里填它的地址。
-      # 不设则汽水源会明确报「未配置签名器」, 其他源不受影响。
+      # 汽水音乐签名服务(可选): 启用下面的 soda-signer 服务后设
+      # MELODEX_SODA_SIGNER_URL=http://soda-signer:8765。不设则汽水源会明确报
+      # 「未配置签名器」, 其他源不受影响。
       MELODEX_SODA_SIGNER_URL: ${MELODEX_SODA_SIGNER_URL:-}
       MELODEX_SODA_SIGNER_TOKEN: ${MELODEX_SODA_SIGNER_TOKEN:-}
     healthcheck:
@@ -52,6 +50,32 @@ services:
       timeout: 6s
       retries: 5
       start_period: 30s
+
+  # 汽水音乐签名服务(可选, 默认不启动): `docker compose --profile soda up -d`。
+  # 容器里用 Wine 运行 Windows 版 Node 加载 bdms.node。镜像不含任何专有二进制:
+  # 先从官方汽水 Windows 客户端 resources/app.asar.unpacked/ 复制 bdms.node 与
+  # metasecml.dll 到 MELODEX_SODA_BDMS_DIR(默认 ./data/soda-bdms)。
+  # 见 backend/provider_bridge/soda_signer/README.md。
+  soda-signer:
+    profiles: ["soda"]
+    build:
+      context: .
+      dockerfile: backend/provider_bridge/soda_signer/Dockerfile
+    image: ${MELODEX_SODA_SIGNER_IMAGE:-melodex-soda-signer:latest}
+    container_name: melodex-soda-signer
+    restart: unless-stopped
+    init: true
+    cap_drop:
+      - ALL
+    # 不映射端口: 只有同网络的 provider 能访问, 签名身份不外露到 LAN。
+    environment:
+      # 不能写成 ${...:?}: compose 先插值再筛 profile, 会把没启用汽水的默认部署也拦下。
+      # 缺 token 时由容器入口脚本拒绝启动。
+      MELODEX_SODA_TOKEN: ${MELODEX_SODA_SIGNER_TOKEN:-}
+    volumes:
+      - ${MELODEX_SODA_BDMS_DIR:-./data/soda-bdms}:/bdms:ro
+      # device.json(签名身份)持久化, 重建容器不换设备号。
+      - soda_signer_state:/state
 
   melodex:
     build:
@@ -123,3 +147,4 @@ services:
 
 volumes:
   postgres_data:
+  soda_signer_state:
