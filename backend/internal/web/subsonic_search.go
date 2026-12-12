@@ -430,6 +430,10 @@ func subsonicSearch3(c *gin.Context) {
 	// 多源并发搜索(复用现有逻辑),默认 song 类型。
 	songs, _ := concurrentKeywordSearch(query, "song", defaultSourcesForSearchType("song"))
 
+	// 同名不同歌只保留主版本的原唱标记(与 /api/v1/search 同一规则)。
+	// 放在排序前: originalTopLayer 会用到标记, 收敛后的标记才该参与排序。
+	pruneSameTitleOriginals(songs, query)
+
 	// 验活前先按综合分(本地相关+上游名次,此时无码率)预排序再裁候选 ——
 	// 否则按多源 append 的任意顺序截断,相关的歌(尤其译名命中靠上游名次的)
 	// 可能在验活前就被裁掉进不了结果。预排序保证最相关的优先进验活。

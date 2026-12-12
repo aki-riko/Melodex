@@ -480,6 +480,12 @@ func buildKeywordSearchResponseWithBudget(
 			log.Printf("[search] %s %q: annotated %d original(s) via %s lookup",
 				resp.Type, keyword, annotated, originalLookupSource)
 		}
+		// 同名不同歌只保留主版本的原唱标记(见 search_original_same_title.go)。
+		// 必须在写进搜索缓存之前收敛, 否则命中的用户会拿到未收敛的徽章。
+		if pruned := pruneSameTitleOriginals(resp.Songs, keyword); pruned > 0 {
+			log.Printf("[search] %s %q: hid %d non-canonical same-title original mark(s)",
+				resp.Type, keyword, pruned)
+		}
 	}
 	if resp.Type == "song" && keyword != "" && len(resp.Songs) > 0 {
 		// 综合排序(与 Subsonic search3 一致):原唱置顶层 + 相关性 + 上游名次 − 翻唱降权。
