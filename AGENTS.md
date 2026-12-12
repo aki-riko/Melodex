@@ -2089,6 +2089,63 @@ gequhai/twot58/livepoo/mp3juice/myfreemp3/tunehub/gdstudio/flmp3): 对「周杰�
   Go 契约(`core/provider_catalog_fma_test.go`)、前端 `sourceLabels` 门禁已登记两源。
   真实端到端已验证: 搜索 20 首、按 ID 取址、`GetDownloadFunc` 全通。
 
+### 汽水音乐:上游签名校验 + 独立签名服务(2026-12 修复)
+
+用户报「汽水音乐怎么搜不出歌曲来了」。**根因不是代码回退,是汽水从 2026-08-09 起
+给 `api.qishui.com` 的 `/luna/*` 加了字节系签名校验**(`X-Helios` / `X-Medusa`):
+不签名一律 `HTTP 200 + 0 字节`。快照 `SodaMusicClient` 解析不到 `result_groups`,
+所以搜索结果恒空;登录 cookie 也没用(签名与登录态无关)。
+
+**逆向结果(官方 3.9.0 Windows 客户端,`app.asar/main.js.map` → `src/app.ts`)**:
+请求拦截器对每个 `qishui.com` 请求(非 `/passport/`、`/ttwid/`)执行:
+
+```
+user-agent = LunaPC/<version>(<build>)
+X-Helios / X-Medusa = bdms.generateHttpSignatureHeaders(url, headerLines)
+```
+
+签名由客户端自带的 `bdms.node`(N-API)+ `metasecml.dll` 生成,纯 Python 无法复刻。
+
+**实现**:
+- `backend/provider_bridge/soda_signer/` —— 独立 Node 签名服务(`signer.mjs` + `run-signer.ps1`),
+  **不含任何专有二进制**。绑定非回环地址必须设 token。
+- `backend/provider_bridge/soda_source.py` —— 原生搜索/按 ID 取址/歌词:
+  - 搜索 `GET /luna/pc/search/track`(签名) → `result_groups[].data[].entity.track`;
+  - 取址 `GET /luna/pc/track_v2` → `track_player.url_player_info` → `PlayInfoList`
+    最高码率档,返回 `url` + `play_auth`;
+  - 歌词 `lyric.content` 是逐字 KRC(`[起,长]<偏移,长,0>字`),转成逐字 LRC 再返回。
+- `app.py`: `NATIVE_SEARCH_SOURCES` 加 soda;搜索/`resolve`/`lyric` 各自走原生分支;
+  `/health` 的 `sources.soda` 显示 `signer_configured`。
+- `core/provider_bridge.go`: `providerResolveByIDSources` 加 soda —— 播放/下载按 ID
+  直达,不走整次关键词搜索。
+- 播放/下载解密链路**本来就有**(`core/soda_decrypt.go`、`serveSodaTrack`、
+  `openSodaPlaybackSegmentInput`、`fetchTrackAudio`),本次没动。
+
+**部署(用户自备二进制)**:
+1. 在 Windows 机器上从官方客户端 `resources/app.asar.unpacked/` 复制 `bdms.node` +
+   `metasecml.dll` 到 `soda_signer/`;
+2. `$env:MELODEX_SODA_TOKEN='...'; .\run-signer.ps1 -HostIp 0.0.0.0 -Port 8765`;
+3. NAS 的 `.env` 设 `MELODEX_SODA_SIGNER_URL=http://<Windows LAN IP>:8765` 与
+   `MELODEX_SODA_SIGNER_TOKEN=...`,重启 provider。
+未配置时汽水源抛 `SodaSignerUnavailable`,**不再静默返回空列表**(否则会被读成"这个词没歌")。
+
+**门禁**:
+- Python `provider_bridge/tests/test_soda_source.py`(12 项):未配置必须抛错 / 搜索结果解析 /
+  最高码率选择 / 缺地址的单首不丢整页 / 签名 header_lines 契约 / KRC→LRC。
+- Go `TestProviderResolveByIDIncludesSoda`。
+
+**真实端到端(2026-12-12,本机 signer + 真实上游)**:
+搜索「晴天」5 首 2.1s;取址返回 url + play_auth;下载 9,634,484 字节加密音频,
+`AudioDecryptor` 解密后 `ffprobe` 识别 m4a、时长 237.35s(与搜索结果 237s 一致)。
+歌词 KRC 转换后 31 行逐字 LRC。
+
+**边界**:
+- 签名与 device_id 绑定,`device.json` 删掉会换新身份;上游改协议需跟着升级 `bdms.node`。
+- signer 不可达时只有汽水受影响,其他源照常。
+- 音频是 `cenc-aes-ctr` 加密,不能直接流式播放;现有实现是先整首下载解密再交给播放器
+  (4~10MB,等几秒),下载落盘同理。
+- VIP/版权曲:匿名能拿到 320kbps m4a 的 UGC/翻唱,原唱版权曲以汽水曲库为准。
+
 ### 其他源"扫码登录 / 会员校验"的可行方案与工作量
 - **会员校验**(`provider_bridge/account.py` → `/v1/account/verify` → `core.BuildCookieStatusDetail`): 目前只有
   netease(一个用户接口 + vipType 判断, 22 行)。每加一源 = 找该平台"当前用户"接口 + 判会员字段 + 合成响应单测,

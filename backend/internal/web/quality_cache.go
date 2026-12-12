@@ -447,7 +447,10 @@ var qualityExtraKeyAllowlist = map[string]bool{
 	"is_paid":      true, // 付费标记直接影响能取到哪一档
 	"needs_vip":    true,
 	"has_lossless": true,
-	"play_auth":    true,
+	// play_auth 刻意不算进来: 它是**解密密钥**, 不参与取址, 而且每次取址都会变
+	// (汽水实测同一首两次 resolve 返回的 PlayAuth 不同)。算进 key 会让同一首歌
+	// 每次取址都换一个 quality_cache 主键, 缓存永不命中, 后台白白重复打上游 ——
+	// 正好违反上面"只让影响取址结果的字段参与"的判据。
 }
 
 func qualityExtraHash(extra map[string]string) string {

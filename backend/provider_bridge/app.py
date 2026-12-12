@@ -21,6 +21,7 @@ from provider_bridge import (
     netease_lyric,
     netease_source,
     qq_source,
+    soda_source,
 )
 
 
@@ -64,7 +65,10 @@ SOURCE_CLASSES = {
 # fma / internetarchive 与 kuwo/netease/qq 的原生分支不同: 后三者在快照里仍有
 # 客户端(只是效果差), 这两个源**根本没有**快照实现, 所以必须在这里放行,
 # 否则 _search_impl 会在进入特判之前就报 unsupported source。
-NATIVE_SEARCH_SOURCES = {"fma", "internetarchive"}
+#
+# soda 也走原生: 快照打的是 api.qishui.com/luna/pc/search/track, 汽水 2026-08 起
+# 对 /luna/* 校验 X-Helios/X-Medusa 签名, 不签名恒 200+0 字节(见 soda_source.py)。
+NATIVE_SEARCH_SOURCES = {"fma", "internetarchive", "soda"}
 
 
 def load_client_class(source: str):
@@ -135,6 +139,7 @@ def source_status() -> dict[str, Any]:
         "qq": qq_source.status(),
         "netease": netease_source.status(),
         "kuwo": kuwo_source.status(),
+        "soda": soda_source.status(),
     }
 
 
@@ -424,6 +429,11 @@ def _search_impl(
     # 把试听片段明确标为不可播, 让前端验活隐藏它们。
     if source == "kuwo" and client_factory is None:
         return {"songs": kuwo_source.search(keyword, limit, cookie=cookie)}
+    # 汽水走 Melodex 自有实现(见 soda_source.py 文件头): 快照的搜索接口从 2026-08
+    # 起要求 X-Helios/X-Medusa 签名, 不签名恒 200+0 字节。签名交给独立 Node 服务
+    # (soda_signer/), 未配置时抛 SodaSignerUnavailable —— 明确报错而不是静默空列表。
+    if source == "soda" and client_factory is None:
+        return {"songs": soda_source.search(keyword, limit, cookie=cookie)}
     # FMA / Internet Archive: 公开 CC / 公有领域音源, 无需账号。没有快照客户端,
     # 走 Melodex 自己的实现(provider_bridge/fma_source.py / internetarchive_source.py)。
     # 正常路径下它们只在显式 sources= 里或默认扇出里出现, 失败只影响自己。
@@ -492,6 +502,10 @@ def resolve(payload: dict[str, Any]) -> dict[str, Any]:
             result["refreshed_cookie"] = refreshed["cookie"]
     elif source == "netease":
         resolved = netease_source.resolve_by_id(song_id, cookie)
+    elif source == "soda":
+        # 汽水: track_v2 → url_player_info → PlayInfoList; 返回 url + play_auth,
+        # 由 Go 侧按 PlayAuth 解密(cenc-aes-ctr)。
+        resolved = soda_source.resolve_by_id(song_id, cookie)
     elif source == "fma":
         # 曲目页解析真实 fileUrl; 失败回空 url, 由 Go 侧回退搜索取址。
         resolved = fma_source.resolve_by_id(song_id, cookie=cookie)
@@ -531,7 +545,7 @@ def lyric(payload: dict[str, Any]) -> dict[str, Any]:
             lines = kugou_lyric.fetch_verbatim_lyric(
                 name, artist, duration_s=duration, file_hash=song_id if source == "kugou" else "",
                 translations_only=True, pairs=pairs,
-            ) if source in SOURCE_CLASSES and name and artist and duration else ""
+            ) if source != "soda" and source in SOURCE_CLASSES and name and artist and duration else ""
         return {"inline_translations": lines, "pairs": pairs}
     if source == "netease":
         # 逐字(YRC)优先: 内联时代 enricht 拿的就是它, 懒加载不能退化成只有行级。
@@ -542,6 +556,8 @@ def lyric(payload: dict[str, Any]) -> dict[str, Any]:
         return {"lyric": netease_source.fetch_lyric(song_id, cookie=cookie)}
     if source == "qq":
         return {"lyric": qq_source.fetch_lyric(song_id, cookie=cookie)}
+    if source == "soda":
+        return {"lyric": soda_source.fetch_lyric(song_id, cookie=cookie)}
     if source == "kuwo":
         return {"lyric": kuwo_source.fetch_lyric(song_id, cookie=cookie)}
     raise ValueError(f"lyrics unsupported for source: {source}")

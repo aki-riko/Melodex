@@ -10,6 +10,7 @@ package web
 //  3. 后台下载去重:同一首歌在下载中不重复启动(sync.Map 锁 song key)
 
 import (
+	"bytes"
 	"io"
 	"log"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aki-riko/Melodex/backend/core"
 	"github.com/aki-riko/Melodex/backend/internal/provider/model"
@@ -78,6 +80,13 @@ func serveLocalTrackAbs(c *gin.Context, track *localMusicTrack) {
 
 // streamOnlineAndCache 在线反代播放,并后台完整下载落盘入库。
 func streamOnlineAndCache(c *gin.Context, song model.Track) {
+	// 汽水的音频是 cenc-aes-ctr 加密的: 直接反代会把密文交给客户端, 播出来是噪音。
+	// 必须和 PWA 的 serveSodaTrack 一样先整首取回并用 PlayAuth 解密再发。
+	// 其他源不受影响, 仍走原来的 Range 反代。
+	if strings.TrimSpace(song.Source) == "soda" {
+		streamSodaOnlineAndCache(c, song)
+		return
+	}
 	dlFunc := core.GetDownloadFunc(song.Source)
 	if dlFunc == nil {
 		respondSubsonicError(c, errSubsonicNotFound)
@@ -124,6 +133,53 @@ func streamOnlineAndCache(c *gin.Context, song model.Track) {
 	if _, copyErr := io.Copy(c.Writer, resp.Body); copyErr != nil {
 		log.Printf("[subsonic] stream 透传失败 %s-%s: %v", song.Name, song.Artist, copyErr)
 	}
+}
+
+// streamSodaOnlineAndCache 汽水在线播放: 取址 → 整首下载 → PlayAuth 解密 → ServeContent。
+//
+// 为什么不能 Range 反代: 汽水返回的是加密 m4a(EncryptionMethod=cenc-aes-ctr),
+// 解密需要完整的 moov/senc/stsz 与全部样本, 只能整段处理。代价是首播等一次完整
+// 下载(实测 4~10MB, 几秒), 与 PWA 的 serveSodaTrack 行为一致。
+// 后台落盘仍由 triggerBackgroundDownload 负责(会再下载一次用于刮削, 仅首次)。
+func streamSodaOnlineAndCache(c *gin.Context, song model.Track) {
+	media, err := core.ResolveProviderMedia(&song)
+	if err != nil || strings.TrimSpace(media.PlayAuth) == "" {
+		log.Printf("[subsonic] soda 取址失败 %s-%s: %v", song.Name, song.Artist, err)
+		respondSubsonicError(c, errSubsonicNotFound)
+		return
+	}
+	req, err := core.BuildSourceRequest(http.MethodGet, media.URL, "soda", "")
+	if err != nil {
+		respondSubsonicError(c, errSubsonicNotFound)
+		return
+	}
+	resp, err := outboundStreamingHTTPClient.Do(req)
+	if err != nil {
+		log.Printf("[subsonic] soda stream 上游请求失败 %s-%s: %v", song.Name, song.Artist, err)
+		respondSubsonicError(c, errSubsonicNotFound)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		respondSubsonicError(c, errSubsonicNotFound)
+		return
+	}
+	encrypted, err := readLimitedBody(resp.Body, maxBufferedAudioBytes)
+	if err != nil {
+		respondSubsonicError(c, errSubsonicNotFound)
+		return
+	}
+	decrypted, err := core.DecryptSodaAudio(encrypted, media.PlayAuth)
+	if err != nil {
+		log.Printf("[subsonic] soda 解密失败 %s-%s: %v", song.Name, song.Artist, err)
+		respondSubsonicError(c, errSubsonicNotFound)
+		return
+	}
+	triggerBackgroundDownload(song)
+	ext := core.DetectAudioExt(decrypted)
+	c.Header("Content-Type", core.AudioMimeByExt(ext))
+	setFullContentRangeHint(c, int64(len(decrypted)))
+	http.ServeContent(c.Writer, c.Request, "", time.Now(), bytes.NewReader(decrypted))
 }
 
 func writeSubsonicRangeHeaders(c *gin.Context, fetch *core.SourceRangeFetch) {

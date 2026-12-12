@@ -894,3 +894,14 @@ func TestResolveProviderSongFastPathHitSkipsFullSearch(t *testing.T) {
 		t.Fatalf("请求 limit = %d, 期望 %d", limits[0], providerResolveLimitDefault)
 	}
 }
+
+// 汽水必须走按 ID 取址: 它的搜索结果 URL 依赖 track_v2 + url_player_info 两次
+// 带签名的上游请求, 播放/下载时按 ID 直达比"把整次关键词搜索当取址"更快, 也更
+// 不容易触发风控。签名服务不可用时 sidecar 返回空 url, 自动回退搜索路径。
+func TestProviderResolveByIDIncludesSoda(t *testing.T) {
+	for _, source := range []string{"qq", "netease", "fma", "internetarchive", "soda"} {
+		if _, ok := providerResolveByIDSources[source]; !ok {
+			t.Fatalf("%s 必须支持按 ID 取址", source)
+		}
+	}
+}

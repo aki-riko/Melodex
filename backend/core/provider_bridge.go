@@ -382,8 +382,11 @@ func providerDownloadURL(source string, song *providermodel.Track) (string, erro
 // fma / internetarchive 同样必须走按 ID 取址: fma 的 ID 是曲目页 URL(直链藏在页面
 // JSON 里), internetarchive 的 ID 是 identifier/文件名(直链可确定性拼接)。它们的
 // 搜索结果里 URL 可以为空, 走"搜索→命中"的原路径反而解析不到地址。
+//
+// soda: 取址要打两次带签名的上游请求(track_v2 + url_player_info), 按 ID 直达可以
+// 避免把整次关键词搜索当取址; 签名服务不可用时 sidecar 返回空 url, 这里自动回退。
 var providerResolveByIDSources = map[string]struct{}{
-	"qq": {}, "netease": {}, "fma": {}, "internetarchive": {},
+	"qq": {}, "netease": {}, "fma": {}, "internetarchive": {}, "soda": {},
 }
 
 // ResolveProviderMedia 解析一首歌的播放地址。
