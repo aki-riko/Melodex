@@ -1763,6 +1763,21 @@ chunked;现在 `[stream-range] probe failed` 会记录失败原因(status/conten
 
 ## 部署(NAS,Unraid x86_64)
 
+> **★ 2026-12-12 生产已迁移到 `192.168.1.110`(Debian x86_64),不再是 192.168.1.99。**
+> 新部署形态与本节历史记录不同:
+> - 部署目录 **`/opt/melodex-src`**,只有 `docker-compose.yml` + `docker-compose.override.yml`
+>   + `.env` + `data/`,**没有源码也没有 `.git`**;
+> - 因此**不在宿主机构建镜像**,而是走「CI 构建 → `docker pull`」:
+>   手动 `gh workflow run docker-publish.yml -f extra_tag=edge`(或打 `v*` 标签) →
+>   在 110 上 `docker pull ghcr.io/aki-riko/melodex:edge` 与 `ghcr.io/aki-riko/melodex-provider:edge`
+>   → `docker compose up -d --no-build --no-deps provider melodex`;
+> - 110 的 `.env` 当前 `MELODEX_IMAGE=ghcr.io/aki-riko/melodex:edge`(切换前是 `melodex:latest`);
+> - compose 的增量配置写在 `docker-compose.override.yml`(含 Subsonic 与汽水签名服务地址);
+> - 110 的 SSH 别名是 `192.168.1.110`,`~/.ssh/config` 里配了专属密钥;
+>   **必须用 Windows OpenSSH**(`/c/Windows/System32/OpenSSH/ssh.exe`),Git Bash 自带 ssh
+>   读不到 Windows 的 agent,会报 `error in libcrypto: unsupported` 后 `Permission denied`。
+> 下面仍保留 99 时代的历史记录,按需参考,不要照抄路径。
+
 - 代码在 NAS **`/mnt/user/appdata/melodex-src`**（2026-11-23 核实；旧文档写的 `/mnt/cache/appdata/...`
   也指向同一份数据，但 `find` 实查的结果是这个路径，按这个来），Docker compose 运行,端口 **8329**。
 - 访问 `https://music.9li.life`(NPM 反代 + **Authentik SSO** 守门)。PWA 静态资源(manifest/sw.js/图标)在 NPM 该站 Custom Nginx Config 用 `auth_request off;` 放行,其余走 SSO。
@@ -2138,6 +2153,13 @@ X-Helios / X-Medusa = bdms.generateHttpSignatureHeaders(url, headerLines)
 搜索「晴天」5 首 2.1s;取址返回 url + play_auth;下载 9,634,484 字节加密音频,
 `AudioDecryptor` 解密后 `ffprobe` 识别 m4a、时长 237.35s(与搜索结果 237s 一致)。
 歌词 KRC 转换后 31 行逐字 LRC。
+
+**生产部署(2026-12-12,110)**: provider 的 `docker-compose.override.yml` 设
+`MELODEX_SODA_SIGNER_URL=http://192.168.1.8:8765`(token 同 `MELODEX_SODA_SIGNER_TOKEN`);
+签名服务跑在 Windows 开发机,从 110 实测 `/health` 可达。生产实测:搜索 5 首全部带
+url + play_auth、`/v1/resolve` 返回 m4a + play_auth、`/v1/lyric` 返回逐字 LRC。
+**签名服务不在 NAS 上**(bdms.node 是 Windows 原生模块),Windows 机器关机时汽水源会
+报「签名服务不可达」,其他源不受影响。
 
 **边界**:
 - 签名与 device_id 绑定,`device.json` 删掉会换新身份;上游改协议需跟着升级 `bdms.node`。
