@@ -655,11 +655,53 @@ func isUpstreamTop(song model.Track) bool {
 	return song.Extra["_rank"] == "0"
 }
 
-// sortSongsByRelevance 原地排序:综合分(本地相关+上游名次)降序,
+// isOriginalSong 判断该结果是否被标注为原唱(extra["is_original"]=="1")。
+// 标记由 sidecar 的平台一手字段(网易 originCoverType / 酷狗 isoriginal /
+// 酷我 originalsongtype)或 search_original.go 的严格反查写进 extra。
+func isOriginalSong(song model.Track) bool {
+	return song.Extra != nil && strings.TrimSpace(song.Extra["is_original"]) == "1"
+}
+
+// originalTopLayer 判断该原唱是否应进入「原唱置顶层」(排序最高优先级)。
+//
+// 为什么不是「标了原唱就置顶」: 多源宽松匹配会带进大量**与查询无关**、但恰好
+// 被平台标为原唱的结果。实测搜「Gentleman 爱情」时酷我返回的
+// 「演员 / 薛之谦」「绅士 / 薛之谦」都带 is_original=1, 无条件置顶会把它们
+// 全部顶到真正的 Gentleman 原唱前面 —— 那是比不置顶更糟的错序。
+//
+// 因此只认**歌名与查询词完全相等**的原唱: 搜「Gentleman 爱情」时只有歌名为
+// 「Gentleman」的那条进层, 剧中改编版(歌名形如「Gentleman（爱情公寓）x0.9」)
+// 与无关曲都留在原层级里按综合分排。单句查询(搜「晴天」)天然满足, 与既有结果等价。
+func originalTopLayer(song model.Track, query string) bool {
+	if !isOriginalSong(song) {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(song.Name))
+	trimmed := strings.ToLower(strings.TrimSpace(query))
+	if name == "" || trimmed == "" {
+		return false
+	}
+	if name == trimmed {
+		return true
+	}
+	for _, part := range strings.Fields(trimmed) {
+		if name == part {
+			return true
+		}
+	}
+	return false
+}
+
+// sortSongsByRelevance 原地排序: 原唱置顶层优先(见 originalTopLayer),
+// 层内综合分(本地相关+上游名次)降序,
 // 同分按真实码率(验活回填的 Bitrate)降序(无损正版顶到翻唱前 ≈ 近似原唱置顶),
 // 再同则保持稳定。
 func sortSongsByRelevance(songs []model.Track, query string) {
 	sort.SliceStable(songs, func(i, j int) bool {
+		oi, oj := originalTopLayer(songs[i], query), originalTopLayer(songs[j], query)
+		if oi != oj {
+			return oi
+		}
 		si, sj := combinedScore(songs[i], query), combinedScore(songs[j], query)
 		if si != sj {
 			return si > sj
@@ -679,11 +721,13 @@ func sortSongsByRelevance(songs []model.Track, query string) {
 //	上游置顶 +600）。如果把会员维度做成一个普通加减分项，某条无关但"可播"的结果
 //	就可能盖掉真正相关的原唱 —— 那才是真的"排序不合理"。
 //
-// ★ 所以这里用**两级排序**：
+// ★ 所以这里用**三级排序**：
 //
 //	第一级 = 可播等级（0 有凭据且免费 / 1 有凭据需 VIP / 2 无凭据免费 / 3 无凭据需 VIP）
-//	第二级 = 原有的综合分，再按码率。
-//	观测效果：会员能放的那批整体在前，但**每一批内部**仍然是相关性优先。
+//	第二级 = 原唱置顶层（见 originalTopLayer；只认歌名与查询词完全相等的原唱）
+//	第三级 = 原有的综合分，再按码率。
+//	观测效果：会员能放的那批整体在前，原唱在其所属可播等级内排在最前，
+//	但**每一批内部**仍然是相关性优先。
 //
 // ★ 用 SliceStable 而不是先分组再拼：分组拼接会重复一遍数组、也容易在
 //
@@ -693,23 +737,28 @@ func sortSongsByPlayabilityThenRelevance(songs []model.Track, query string, cook
 		return
 	}
 	type ranked struct {
-		song    model.Track
-		tier    int
-		score   int
-		bitrate int
+		song     model.Track
+		tier     int
+		original bool
+		score    int
+		bitrate  int
 	}
 	items := make([]ranked, len(songs))
 	for index, song := range songs {
 		items[index] = ranked{
-			song:    song,
-			tier:    songPlayabilityTier(song, cookies),
-			score:   combinedScore(song, query),
-			bitrate: song.Bitrate,
+			song:     song,
+			tier:     songPlayabilityTier(song, cookies),
+			original: originalTopLayer(song, query),
+			score:    combinedScore(song, query),
+			bitrate:  song.Bitrate,
 		}
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].tier != items[j].tier {
 			return items[i].tier < items[j].tier
+		}
+		if items[i].original != items[j].original {
+			return items[i].original
 		}
 		if items[i].score != items[j].score {
 			return items[i].score > items[j].score

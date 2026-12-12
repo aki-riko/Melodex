@@ -1660,7 +1660,8 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 
 `json_api.go` 的 `/api/v1/search` 和 facade 的 search3 都用 `sortSongsByRelevance`:综合分 = 本地相关性 `relevanceScore`(歌名完全=1000/开头600/含400/多词累加/歌手+80) + 上游名次分 `upstreamRankScore`(各源返回序,译名匹配不到时兜底) + 正版信号 `officialBonus`(无损+600/付费+200) − 翻唱降权 `coverPenalty`(歌名含 Cover/翻唱/钢琴版/伴奏/纯音乐等强特征罚1200/Live等弱罚300);**无正版信号的完全匹配封顶到 600**(防译名翻唱白嫖歌名霸榜),同分按真实码率降序。前端 Download.js 信任后端返回序(relevance 字段取 -origIdx 不本地重算)。
 - **音质信号来自 Provider sidecar**:`backend/provider_bridge/app.py` 将 Charles 快照返回的格式、码率和可下载状态映射到稳定 `Song` 模型;无损扩展名写入 `has_lossless`。固定提交和许可证见 `backend/third_party/charles-musicdl/UPSTREAM.md`。
-- **边界**:无"原唱"元数据,纯算法靠"有无损≈正版原唱"近似,译名翻唱(歌名精确匹配译名又无标记,如 Cherisy)仍可能压过原名原唱(日文名匹配不上中文 query)。要精确区分需 MusicBrainz(不做)。带艺人/用原名搜最准。
+- **原唱置顶层(2026-12-12)**:`is_original="1"` 标记(平台一手字段或 `search_original.go` 严格反查)**参与排序**了 —— `originalTopLayer` 把「歌名与查询词完全相等」的原唱放进排序最高层(层内仍按上面的综合分)。用户报「搜 `Gentleman 爱情`,带原唱徽章的排第 3,前两名是 `Gentleman（爱情公寓）x0.9` / `…女声片段`」:改编版歌名多命中一个查询词,本地相关性高 100 分。**条件必须是完全相等,不能「标了原唱就置顶」**:实测同一关键词下酷我返回的 `演员 / 薛之谦`、`绅士 / 薛之谦` 也带 `is_original=1` 且与查询无关,无条件置顶会把它们全顶到真正的 Gentleman 前面。会员可播等级仍是更外层(`sortSongsByPlayabilityThenRelevance` 的键序:tier → 原唱层 → 综合分 → 码率),「无凭据+VIP 的原唱」照样排在可播放版本之后 —— 这是既有决策,不因本改动反转。标记在排序前补全,排序结果写进 24h 搜索缓存,命中缓存也一致。
+- **边界**:原唱标记不是全量(反查一次最多 3 个查询词、严格同名同歌手才标),没标到的歌仍按综合分排序;译名翻唱(歌名精确匹配译名又无标记,如 Cherisy)仍可能压过原名原唱(日文名匹配不上中文 query)。要精确区分需 MusicBrainz(不做)。带艺人/用原名搜最准。
 
 ## 功能现状(截至 2026-06,搜索/下载主线闭环)
 
@@ -2374,7 +2375,7 @@ compose 内网里 Linux provider 代码调容器化 signer,真实上游搜索「
 - **发现页**:国内源只有"歌单"维度(推荐歌单/分类/歌手搜索),**没有艺人榜/单曲榜**接口。
 - **音质**:搜索返回的 bitrate/size 是**预览值常不准**(多为 128);真实值靠自动验活 / "验"按钮调 `/music/inspect`(对真实下载源发 Range 探测,算 size/bitrate)。部分歌曲版权受限(如 kugou privilege=10/8)inspect 返回 valid:false,自动验活会**隐藏死链**。
 - **无损/高音质依赖登录会员 cookie**:Provider sidecar 会把管理员保存的平台 Cookie 传给对应 Charles 客户端。网易云与 QQ 都有**扫码登录**(QQ 见 `provider_bridge/qq_login.py`),其余平台使用 Settings 的**手动填 Cookie**入口;无损能否取得最终取决于上游能力、Cookie 有效性与账号会员等级。
-- **同名歌曲排序**:见上方「搜索排序」节(综合分:相关性+上游名次+正版信号−翻唱降权,无正版信号的完全匹配封顶600,同分按真实音质降序)。无"原唱"数据,译名翻唱仍可能压过原名原唱,带歌手/用原名搜最准。
+- **同名歌曲排序**:见上方「搜索排序」节(原唱置顶层 + 相关性 + 上游名次 + 正版信号 − 翻唱降权,无正版信号的完全匹配封顶600,同分按真实音质降序)。原唱标记(`is_original`)覆盖不全(反查封顶/严格同名),没标到的译名翻唱仍可能压过原名原唱,带歌手/用原名搜最准。
 - **浏览器播放**:Web 前端 `<audio>` 原生解码 FLAC/WAV(现代浏览器支持,playwright 真机验证 FLAC 正常播);MediaSession 已接(锁屏/通知栏/蓝牙控制)。iOS Safari 后台播放限制比 Android 弱,未充分真机验。
 
 

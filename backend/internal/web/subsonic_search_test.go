@@ -524,3 +524,78 @@ func TestSongToSubsonicChild(t *testing.T) {
 		t.Fatalf("child.ID 应可解码: %+v ok=%v", decoded, ok)
 	}
 }
+
+// 用户真实反馈(2026-12-12,搜「Gentleman 爱情」):原唱「Gentleman / 戴爱玲, 刘伟德」
+// 带「原唱」徽章却排在第 3,前两名是歌名里含「爱情公寓」的变速版/片段版 ——
+// 它们的本地相关性(歌名多命中一个词)比原唱高 100 分。
+// 原唱标记此前只用于展示、不参与排序;现在歌名与查询词完全相等的原唱进置顶层。
+func TestSortSongsByRelevancePutsSameNameOriginalOnTop(t *testing.T) {
+	q := "Gentleman 爱情"
+	songs := []model.Track{
+		{
+			Name: "Gentleman（爱情公寓）x0.9", Artist: "Eternity",
+			Extra: map[string]string{"_rank": "2", "has_lossless": "1"}, Bitrate: 900,
+		},
+		{
+			Name: "gentleman（爱情公寓女声片段）", Artist: "Hattie海婷",
+			Extra: map[string]string{"_rank": "6", "has_lossless": "1"}, Bitrate: 900,
+		},
+		{
+			Name: "Gentleman", Artist: "戴爱玲, 刘伟德",
+			Extra: map[string]string{"_rank": "0", "has_lossless": "1", "is_original": "1"}, Bitrate: 900,
+		},
+	}
+	sortSongsByRelevance(songs, q)
+	if songs[0].Name != "Gentleman" || songs[0].Extra["is_original"] != "1" {
+		t.Fatalf("歌名与查询词完全相等的原唱应置顶, 实际首位 %+v", songs[0])
+	}
+}
+
+// 反向断言: 原唱标记不能无条件置顶。
+// 实测搜「Gentleman 爱情」时酷我带回的「演员 / 薛之谦」「绅士 / 薛之谦」都带
+// is_original=1 且与查询无关;无条件置顶会把它们顶到真正的 Gentleman 之前。
+func TestSortSongsByRelevanceOriginalLayerIgnoresUnrelatedSongs(t *testing.T) {
+	q := "Gentleman 爱情"
+	songs := []model.Track{
+		{
+			Name: "Gentleman（爱情公寓）x0.9", Artist: "余桐落",
+			Extra: map[string]string{"_rank": "1"}, Bitrate: 320,
+		},
+		{
+			Name: "演员", Artist: "薛之谦",
+			Extra: map[string]string{"_rank": "3", "has_lossless": "1", "is_original": "1"}, Bitrate: 900,
+		},
+		{
+			// 歌名只「碰巧含」查询里的一个词, 但不是查询词本身 —— 也不得进置顶层
+			Name: "绅士", Artist: "爱情公寓",
+			Extra: map[string]string{"_rank": "17", "is_original": "1"}, Bitrate: 900,
+		},
+	}
+	sortSongsByRelevance(songs, q)
+	if songs[0].Name != "Gentleman（爱情公寓）x0.9" {
+		t.Fatalf("无关原唱不得靠标记置顶, 实际首位 %+v", songs[0])
+	}
+}
+
+// 会员偏好仍然是最外层: 原唱置顶只在其所属可播等级内生效。
+// 「无凭据 + VIP」的原唱不能盖过「有凭据且可放」的版本 —— 那会让用户
+// 点第一条就放不出来(既有决策, 见 sortSongsByPlayabilityThenRelevance)。
+func TestSortByPlayabilityKeepsOriginalWithinTier(t *testing.T) {
+	cookies := map[string]string{"qq": "cookie"}
+	songs := []model.Track{
+		{ID: "vip-anon-orig", Source: "kuwo", Name: "Gentleman", Artist: "Y", IsVIP: true,
+			Extra: map[string]string{"is_original": "1"}},
+		{ID: "remix", Source: "qq", Name: "Gentleman（爱情公寓）", Artist: "X"},
+		{ID: "orig", Source: "qq", Name: "Gentleman", Artist: "戴爱玲",
+			Extra: map[string]string{"is_original": "1"}},
+	}
+	sortSongsByPlayabilityThenRelevance(songs, "Gentleman 爱情", cookies)
+
+	if songs[0].ID != "orig" {
+		t.Fatalf("可播等级内原唱应排最前, 实际首位 %q (顺序 %v)", songs[0].ID, songIDs(songs))
+	}
+	if songs[len(songs)-1].ID != "vip-anon-orig" {
+		t.Fatalf("无凭据+VIP 的原唱仍应被可播等级压到最后, 实际末位 %q (顺序 %v)",
+			songs[len(songs)-1].ID, songIDs(songs))
+	}
+}

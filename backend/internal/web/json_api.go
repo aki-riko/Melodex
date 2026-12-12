@@ -473,8 +473,8 @@ func buildKeywordSearchResponseWithBudget(
 	//
 	// 放在排序之前是有意的:这份结果要写进全局搜索缓存, 标记必须在落库前就补齐,
 	// 否则 24h 内所有命中缓存的用户都拿不到徽章。
-	// ★ 它**不参与排序打分** —— 排序规则本次未改动。给"原唱"加权会改变结果顺序,
-	//   那是独立的产品决策, 需要单独确认后再做。
+	// 排序时会用到它: 歌名与查询词完全相等的原唱进「原唱置顶层」排最前
+	// (见 originalTopLayer, 只认严格同名, 防止无关原唱被顶上来)。
 	if isTrackSearchType(resp.Type) && len(resp.Songs) > 0 {
 		if annotated := annotateOriginals(resp.Songs, annotateOriginalLookupFunc); annotated > 0 {
 			log.Printf("[search] %s %q: annotated %d original(s) via %s lookup",
@@ -482,7 +482,7 @@ func buildKeywordSearchResponseWithBudget(
 		}
 	}
 	if resp.Type == "song" && keyword != "" && len(resp.Songs) > 0 {
-		// 综合排序(与 Subsonic search3 一致):相关性 + 上游名次 + 原唱信号 − 翻唱降权。
+		// 综合排序(与 Subsonic search3 一致):原唱置顶层 + 相关性 + 上游名次 − 翻唱降权。
 		// ★ 这里**不**加会员偏好:buildKeywordSearchResponse 的结果会写进全局搜索缓存
 		//   (24h、跨用户共享),而会员凭据随时会变 —— 带偏好的顺序一旦落库就固化了。
 		//   会员偏好只在响应阶段按当前凭据施加,见 applySongPlayabilityPreference。
