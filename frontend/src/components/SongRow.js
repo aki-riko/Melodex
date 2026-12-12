@@ -60,6 +60,11 @@ const BADGE_TONES = {
   ok: 'bg-primary/15 text-primary',
   bad: 'bg-destructive/15 text-destructive-text',
   neutral: 'bg-muted text-muted-foreground',
+  // 「原唱」专用: 实心绿。此前与「无损」共用 primary 淡蓝(bg-primary/15 text-primary),
+  // 同排两枚蓝片分不出哪个表达"是不是原唱"(用户 2026-12 反馈, 要求换色)。
+  // 实心 vs 旁边的半透明音质徽章, 层次一眼可分; 两档主题的 success-foreground
+  // 都已按底色定义(浅色白字/深色深字), 不需要新 token。
+  original: 'bg-success text-success-foreground',
 };
 
 const Badge = ({ tone = 'neutral', title, className = '', children }) => (
@@ -556,7 +561,7 @@ const SongRow = ({
                 数据来自平台一手标注(见 isOriginalSong 的注释), 反查补的也算, 都已严格校过。
                 放在音质徽章之前: "是不是原唱"比"多大码率"更靠前影响选择。 */}
             {originalSong && (
-              <Badge tone="ok" title="平台标注为原唱（非翻唱 / 非伴奏）">原唱</Badge>
+              <Badge tone="original" title="平台标注为原唱（非翻唱 / 非伴奏）">原唱</Badge>
             )}
             {q && <Badge tone={q.tone} title={q.title}>{q.label}</Badge>}
             {instrumentalLabel && <Badge tone="warn" className="hidden lg:inline-flex">{instrumentalLabel}</Badge>}
