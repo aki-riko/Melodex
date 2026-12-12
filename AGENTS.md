@@ -2171,9 +2171,17 @@ compose 内网里 Linux provider 代码调容器化 signer,真实上游搜索「
 各 5 首全部可播(1.4~1.8s),按 ID 取址 m4a + play_auth,歌词 3720 字节;
 删除容器重建后 device_id 不变;缺二进制/缺 token 时入口脚本明确报错退出。
 
-**生产过渡态(2026-12-12)**:签名服务曾临时跑在一台 Windows 机器上,provider 经
-`docker-compose.override.yml` 指向它。切到容器后应改为 `http://soda-signer:8765`
-并去掉 override 里的旧地址(具体地址不记在公开仓库)。
+**生产已切到容器(2026-12-12,110)**:签名服务此前临时跑在一台 Windows 机器上,现已迁入。
+- 110 上没有源码、base compose 是旧版,所以 `soda-signer` 服务与 `soda_signer_state` 卷
+  写在 **`docker-compose.override.yml`** 里(镜像 `ghcr.io/aki-riko/melodex-soda-signer:edge`),
+  不用 profile;二进制在 `/opt/melodex-src/data/soda-bdms/`,`.env` 的
+  `MELODEX_SODA_SIGNER_URL=http://soda-signer:8765`。
+- 迁移时把原 `device.json` 预置进状态卷,**device_id 与 Windows 时期一致**(签名身份没变)。
+  预置要用 `--user root` 跑一次性容器再 `chown signer`,镜像默认用户读不到 root 的 700 目录。
+- 实测:signer 15 秒 healthy、无宿主端口;provider 重建 7 秒 healthy;
+  生产 provider 搜索汽水 5 首 1.9s、取址 m4a + play_auth、歌词 5567 字节,网易正常。
+- 回滚:恢复 `.env.bak.20261212200615` 与 `docker-compose.override.yml.bak.20261212200615`,
+  `docker compose up -d --no-build --no-deps provider`,再 `docker rm -f melodex-soda-signer`。
 
 **边界**:
 - 签名与 device_id 绑定,`device.json` 删掉会换新身份;上游改协议需跟着升级 `bdms.node`。
