@@ -47,6 +47,7 @@
     "test:search-suggest": "node scripts/searchSuggestions.test.mjs",
     "test:playlist-search": "node scripts/searchPlaylist.test.mjs",
     "test:result-tabs": "node scripts/searchResultTabs.test.mjs",
+    "test:search-sources": "node scripts/searchSources.test.mjs",
     "test:user-playlists": "node scripts/userPlaylists.test.mjs",
     "test:pending-sources": "node scripts/pendingSourcesPoll.test.mjs",
     "test:source-labels": "node scripts/sourceLabels.test.mjs",

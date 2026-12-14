@@ -1463,6 +1463,40 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
   (只摆一个分段控件、内容照旧平铺是最容易出现的半成品)。两条断言都做过突变验证。
 - **未验证**:没有真机像素观感确认(项目禁用浏览器自动化),结论依据源码与门禁。
 
+### 搜索来源筛选(2026-12,找歌页新增「来源」Combobox)
+
+用户要求「搜索要加个 Combobox 筛选结果来源」。实现是**服务端筛选**:选中的源通过
+重复的 `sources` 查询参数发给后端(song / playlist / lyric / album 四条请求全部带上),
+而不是只在前端隐藏已返回的行 —— 后端本来就按 sources 分别搜索、分别缓存,
+选少一点源就是真的少打上游,结果集与排序也由后端按所选源计算。
+
+- 控件:`ui/Combobox.js`(新增)—— Fluent 风格多选下拉,复用 `MenuPopover` 的
+  Portal/定位/Esc/外点关闭;面板 `role=listbox`(为此给 MenuPopover 增加了
+  `role` / `ariaLabel` 入参,普通菜单默认仍是 menu)、选项 `role=option` + `aria-selected`。
+  trigger 高 `h-size-control`(40px),选项行 `min-h-touch`(44px)。
+- 位置:搜索表单**下面单独一行**,不塞进主行 —— 主行在 320~360px 下已经是
+  「输入 + 识曲 + 搜索」的极限(2026-12 刚因此重排过一次)。
+- **默认档 = 空选择 = 不传 sources**(后端 `GetDefaultSourceNames`,9 个源),
+  与加控件之前逐字节一致;只有选了具体源才传参数。面板里另有「默认来源」一档可一键清空。
+- 源清单来自后端 `GET /api/v1/sources`(`all`/`default`/`playlist`/`album`),
+  前端不抄名单;`utils/sourceLabels.js` 补齐了 fivesing / jamendo / joox / apple 的
+  全称与短名,否则 Combobox 会直接显示原始键名。
+- 选择按设备持久化(`localStorage` 键 `melodex_search_sources`,`utils/searchSources.js`),
+  脏存储/隐私模式一律降级为默认来源,不抛错。
+- 状态接线:`searchSourcesKey`(排序后的稳定串)同时进入 react-query 的 queryKey 与
+  慢源补拉的 `searchIdentity` —— 换来源 = 一组新结果 + 新补拉计数;落库顺序按后端
+  `all` 清单规范化,避免勾选顺序不同生成两组后端缓存键。
+- 「清理缓存重搜」**必须带 sources**(`clearSearchCache(k, { types, sources })`),
+  否则只清了默认来源那一行,子集缓存仍在 24h 内,表现为「清理没生效」;
+  同时 `k !== query` 分支的 `removeQueries` 改为**前缀匹配**(新 key 是 5 段)。
+- **门禁**:`npm run test:search-sources`(已接入 CI)—— 运行期测归一化/稳定键/勾选切换/
+  存储降级;静态锁四条 `searchMusic` 都带 sources、queryKey 含 sourcesKey、清缓存带
+  sources、Combobox 渲染与 ARIA。另同步更新了两条既有门禁的 key 形态断言
+  (`test:search-suggest` / `test:playlist-search`)。
+- **未验证**:项目禁用浏览器自动化,没有像素级确认下拉面板观感;结论来自源码、
+  构建产物(`默认来源` / `melodex_search_sources` / `listbox` 均出现在 Download chunk 中)
+  与门禁。
+
 ## 自建歌单 + m3u 导入(2026-06 新增)
 
 - **后端早有完整歌单 CRUD**(`collection.go`,SQLite 存 `data/settings.db` 的 collections/saved_songs 表,**非单独 favorites.db**——所有数据都在 settings.db 一个文件,迁移/备份保住它即可)。路由 `/music/collections`:GET 列 / POST 建 / PUT 改 / DELETE 删 / GET·POST·DELETE `/:id/songs` 看·加·移歌。前端 `services/collections.js` 封装。

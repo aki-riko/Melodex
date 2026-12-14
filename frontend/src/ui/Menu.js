@@ -60,6 +60,10 @@ function findClippingRect(anchor) {
  */
 export function MenuPopover({
   anchorRef, open, onClose, align = 'end', width = 'w-60', className = '', children, spillRight = false,
+  // 面板的 ARIA 角色可覆盖:普通菜单是 menu;Combobox(ui/Combobox.js)是
+  // 多选下拉,面板语义为 listbox,选项为 option —— 角色写死成 menu 会让读屏
+  // 把复选框念成菜单项,选中态也读不出来。
+  role = 'menu', ariaLabel,
 }) {
   const panelRef = useRef(null);
   const [pos, setPos] = useState({ top: 0, left: 0, placement: 'down' });
@@ -162,7 +166,8 @@ export function MenuPopover({
     <Portal>
       <div
         ref={panelRef}
-        role="menu"
+        role={role}
+        aria-label={ariaLabel}
         style={{
           position: 'fixed',
           // top 是面板真实上边缘(向上展开时 computeMenuPosition 已减掉面板高度)。

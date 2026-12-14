@@ -164,6 +164,10 @@ jobs:
           # 锁分类筛选/回退规则(运行期)+ 三块内容都被当前分类守门
           # —— 只摆一个分段控件、内容照旧平铺是最容易出现的半成品。
           npm run test:result-tabs
+          # 来源筛选(2026-12):找歌页新增「来源」Combobox。锁四条搜索请求都带
+          # sources、queryKey 含来源集合、清缓存带 sources、默认(空选择)行为不变
+          # —— 漏一条就是"某一类结果没被筛选"的半成品。
+          npm run test:search-sources
           # 查看/导入他人歌单(2026-12):弹窗 → 路由 → core → sidecar 四层接线,
           # 外加 QQ 用户歌单接口真实字段名(diss_name/song_cnt/tid)。
           npm run test:user-playlists

@@ -129,6 +129,21 @@ export const getRecommend = async (sources = []) => {
   return data; // { tabs: [{source, source_name, playlists:[], error}] }
 };
 
+// 可用音乐源清单(找歌页「来源」筛选的数据来源)。
+// 后端 /api/v1/sources 返回 all / default / playlist / album 四组:
+//   all      —— 全部可尝试的源(14 个,含 apple 这类下游已失效但仍可指定的);
+//   default  —— 不传 sources 时后端实际扇出的源(9 个)。
+// 前端只读清单,不在本地抄一份 —— 源增减时界面自动跟上。
+export const getSources = async () => {
+  const { data } = await client.get('/api/v1/sources');
+  return {
+    all: Array.isArray(data?.all) ? data.all : [],
+    default: Array.isArray(data?.default) ? data.default : [],
+    playlist: Array.isArray(data?.playlist) ? data.playlist : [],
+    album: Array.isArray(data?.album) ? data.album : [],
+  };
+};
+
 // 我在各平台创建/收藏的个人歌单(需先在设置里登录对应平台 cookie)。
 // 传 options.uid 时改为查看**指定用户**的公开歌单(数字用户 ID);
 // 不缓存(依登录态);未登录的源返回 tab.error。

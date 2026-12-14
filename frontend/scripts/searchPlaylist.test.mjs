@@ -70,7 +70,7 @@ check('找歌页并发发起 type=playlist 搜索并合并结果', () => {
   const download = read('src/components/Download.js');
   assert.match(
     download,
-    /searchMusic\(query, \{ type: 'playlist', skipWarm: true \}\)/,
+    /searchMusic\(query, \{ type: 'playlist', sources, skipWarm: true \}\)/,
     '找歌页没有发起 type=playlist 请求 —— 后端 capability 接不上界面',
   );
   assert.match(

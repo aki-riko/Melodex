@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useQuery, useQueryClient } from 'react-query';
 import {
   searchMusic,
+  getSources,
   getRecommend,
   getPlaylistDetail,
   getAlbumDetail,
@@ -43,10 +44,16 @@ import { songIdentityKey } from '../utils/songIdentity';
 import { mergeCollections } from '../utils/searchCollections.mjs';
 import { availableResultTabs, resolveResultTab } from '../utils/resultTabs.mjs';
 import { sourceLabel } from '../utils/sourceLabels';
+import {
+  readSearchSources,
+  searchSourcesKey,
+  writeSearchSources,
+} from '../utils/searchSources';
 import Button from '../ui/Button';
 import { PageHeader, SectionHeader } from '../ui/Card';
 import { SEARCH_FIELD_ICON_CLASS, SEARCH_FIELD_INPUT_CLASS } from '../ui/searchField';
 import Segmented from '../ui/Segmented';
+import Combobox from '../ui/Combobox';
 import StatusLine from '../ui/StatusLine';
 import ScrollRow from '../ui/ScrollRow';
 import EmptyState from '../ui/EmptyState';
@@ -91,8 +98,12 @@ const RECOGNITION_MIME_TYPES = [
 // nonce 参与 key:同一个词再搜一次时强制成为一次新查询（见 submitSearch 的注释）。
 // 注意 `staleTime` 仍然保留 —— 它保护的是「切页回来别重搜」，
 // 而不是「用户手动再搜一次也别搜」，两者的区别正是这个 nonce。
-const searchQueryKey = (keyword, nonce = 0) => (
-  nonce ? ['musicdl-search', 'combined', keyword, nonce] : ['musicdl-search', 'combined', keyword]
+//
+// sourcesKey 也参与 key:来源筛选变了就是**另一组结果**,不能沿用上一组缓存,
+// 否则界面上显示的仍是旧来源的列表(后端按 sources 分别缓存,前端 key 必须对齐)。
+// 键里用排序后的稳定串(见 utils/searchSources.js),勾选顺序不同不产生新查询。
+const searchQueryKey = (keyword, nonce = 0, sourcesKey = '') => (
+  ['musicdl-search', 'combined', keyword, nonce, sourcesKey]
 );
 
 const compactSearchText = (value) => String(value || '').replace(/[\s/\\|,，.。;；:：!！?？、'"“”‘’《》<>()[\]【】{}-]+/g, '').toLocaleLowerCase();
@@ -219,18 +230,18 @@ const mergeSearchSongs = (query, songSongs = [], lyricSongs = []) => {
   return merged.map((key) => byKey.get(key));
 };
 
-const searchSongsLyricsAndAlbums = async (keyword) => {
+const searchSongsLyricsAndAlbums = async (keyword, sources = []) => {
   const query = keyword.trim();
   const isLink = SEARCH_LINK_RE.test(query);
   const requests = [
-    ['song', searchMusic(query, { type: 'song', skipWarm: true })],
+    ['song', searchMusic(query, { type: 'song', sources, skipWarm: true })],
     // 歌单搜索(后端 type=playlist,五个源)。**链接也照发**:
     //   歌单链接走 type=song 只会被展开成曲目列表,歌单对象要靠这一路带回来;
     //   歌曲链接这一路会失败,但 Promise.allSettled 会兜住,不影响歌曲结果。
-    ['playlist', searchMusic(query, { type: 'playlist', skipWarm: true })],
+    ['playlist', searchMusic(query, { type: 'playlist', sources, skipWarm: true })],
     ...(isLink ? [] : [
-      ['lyric', searchMusic(query, { type: 'lyric', skipWarm: true })],
-      ['album', searchMusic(query, { type: 'album', skipWarm: true })],
+      ['lyric', searchMusic(query, { type: 'lyric', sources, skipWarm: true })],
+      ['album', searchMusic(query, { type: 'album', sources, skipWarm: true })],
     ]),
   ];
   const results = await Promise.allSettled(requests.map(([, request]) => request));
@@ -577,6 +588,7 @@ const RemoteCollectionDetail = ({
 const SearchPane = ({
   keyword, setKeyword, onSubmit, runSearch, onClearSearchCache, query, state,
   onOpenAlbum, onOpenPlaylist, onPlay, onTogglePlayback, onShowLyric, isPlaying, isPaused,
+  sourceOptions, defaultSourceLabels, selectedSources, onSourcesChange, sourcesReady,
 }) => {
   const allSongs = state.data?.songs || [];
   const pendingSources = state.data?.pending_sources || [];
@@ -1013,6 +1025,30 @@ const SearchPane = ({
         </StatusLine>
       )}
 
+      {/* 来源筛选(Combobox,多选):决定这次搜索扇出哪些平台。
+          单独一行而不是塞进上面的搜索主行 —— 320~360px 宽度下三个控件已经是
+          极限,再加一个必然把「搜索」按钮挤到第二行(2026-12 刚因此重排过一次)。
+          默认档 = 不传 sources,与加这个控件之前的行为逐字节一致。 */}
+      <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <Combobox
+          label="来源"
+          value={selectedSources}
+          options={sourceOptions}
+          onChange={onSourcesChange}
+          allLabel="默认来源"
+          allHint={defaultSourceLabels.length
+            ? `内置 ${defaultSourceLabels.length} 个源：${defaultSourceLabels.join('、')}`
+            : '使用后端内置的默认源'}
+          disabled={!sourcesReady || sourceOptions.length === 0}
+          width="w-72"
+        />
+        {selectedSources.length > 0 && (
+          <span className="type-micro text-muted-foreground">
+            只搜索所选平台（切换后会按新来源重新搜索）
+          </span>
+        )}
+      </div>
+
       {!query && (
         <RecentSearches
           items={historyItems}
@@ -1166,6 +1202,42 @@ const Download = ({ downloadRequest }) => {
   // 语义见 submitSearch 上的注释：同一个词再搜一次 = 一次真正的新查询。
   const [searchNonce, setSearchNonce] = useState(0);
 
+  // ===== 来源筛选(Combobox) =====
+  // 空数组 = **默认来源**:不向后端传 sources,后端按内置默认扇出 —— 与加这个
+  // 控件之前的行为逐字节一致。非空 = 只搜所选平台(请求带重复的 sources 参数)。
+  // 选择按设备持久化(utils/searchSources.js),刷新/切页不丢;读失败按默认处理。
+  const [searchSources, setSearchSources] = useState(() => readSearchSources());
+  useEffect(() => { writeSearchSources(searchSources); }, [searchSources]);
+
+  // 源清单来自后端(/api/v1/sources),不在前端抄一份:源增减时界面自动跟上。
+  const sourcesQuery = useQuery(['musicdl-sources'], getSources, {
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    staleTime: 60 * 60 * 1000,
+  });
+  const sourceOptions = useMemo(
+    () => (sourcesQuery.data?.all || []).map((value) => ({ value, label: sourceLabel(value) })),
+    [sourcesQuery.data],
+  );
+  const defaultSourceLabels = useMemo(
+    () => (sourcesQuery.data?.default || []).map((value) => sourceLabel(value)),
+    [sourcesQuery.data],
+  );
+  // 勾选顺序不参与请求/缓存身份:统一按后端 all 清单的顺序落库。
+  // 否则「先点酷狗再点网易」与反过来会生成两组 sources 顺序,后端缓存键也随之
+  // 分裂(见 json_api.go 的 searchCacheKey),同样的选择却要重复搜一遍。
+  const handleSourcesChange = useCallback((next) => {
+    const wanted = new Set((Array.isArray(next) ? next : []).filter(Boolean));
+    const known = sourceOptions
+      .map((opt) => opt.value)
+      .filter((value) => wanted.has(value));
+    const unknown = [...wanted].filter(
+      (value) => !sourceOptions.some((opt) => opt.value === value),
+    );
+    setSearchSources([...known, ...unknown]);
+  }, [sourceOptions]);
+  const sourcesKey = searchSourcesKey(searchSources);
+
   useEffect(() => {
     const kw = downloadRequest?.keyword;
     if (kw) {
@@ -1183,8 +1255,8 @@ const Download = ({ downloadRequest }) => {
   }, [downloadRequest?.ts]);
 
   const search = useQuery(
-    searchQueryKey(query, searchNonce),
-    () => searchSongsLyricsAndAlbums(query),
+    searchQueryKey(query, searchNonce, sourcesKey),
+    () => searchSongsLyricsAndAlbums(query, searchSources),
     {
       enabled: tab === 'search' && !!query,
       keepPreviousData: true,
@@ -1214,9 +1286,9 @@ const Download = ({ downloadRequest }) => {
       refetch: () => searchRefetchRef.current?.(),
     });
   }
-  // 搜索身份 = 关键词 + 重搜 nonce。换搜索/重搜时计数清零,否则新一批慢源会
-  // 继承上一次用剩的次数,表现为"新搜索的提示几秒就自己消失了"。
-  const searchIdentity = `${query}\u0000${searchNonce}`;
+  // 搜索身份 = 关键词 + 重搜 nonce + 来源集合。换搜索/重搜/换来源时计数清零,
+  // 否则新一批慢源会继承上一次用剩的次数,表现为"新搜索的提示几秒就自己消失了"。
+  const searchIdentity = `${query}\u0000${searchNonce}\u0000${sourcesKey}`;
   useEffect(() => {
     pendingPollerRef.current?.update({ identity: searchIdentity, pendingKey: pendingSourcesKey });
   }, [searchIdentity, pendingSourcesKey]);
@@ -1281,13 +1353,15 @@ const Download = ({ downloadRequest }) => {
     const k = (kw || query || '').trim();
     if (!k) return;
     const types = SEARCH_LINK_RE.test(k) ? ['song'] : ['song', 'lyric', 'album', 'playlist'];
-    // 当前这次查询的完整 key（含 nonce）。清缓存必须同时清掉"带 nonce 的这一条"，
-    // 否则 invalidate 打不到真正在用的那个 key，界面会继续显示旧结果。
-    const currentKey = searchQueryKey(query, searchNonce);
+    // 当前这次查询的完整 key（含 nonce 与来源集合）。清缓存必须同时清掉"带 nonce
+    // 的这一条"，否则 invalidate 打不到真正在用的那个 key，界面会继续显示旧结果。
+    // sources 也必须带上:后端按 sources 分别缓存,不带就只清了默认来源那一行,
+    // 而当前筛选的子集缓存仍在 24h 内,重搜回来还是旧内容(看起来"清理没生效")。
+    const currentKey = searchQueryKey(query, searchNonce, sourcesKey);
     await queryClient.cancelQueries(currentKey, { exact: true });
-    await clearSearchCache(k, { types });
+    await clearSearchCache(k, { types, sources: searchSources });
     if (k !== query) {
-      queryClient.removeQueries(['musicdl-search', 'combined', k], { exact: true });
+      queryClient.removeQueries(['musicdl-search', 'combined', k]);
       setQuery(k);
       setSearchNonce((n) => n + 1);
       return;
@@ -1295,7 +1369,7 @@ const Download = ({ downloadRequest }) => {
     await queryClient.invalidateQueries(currentKey, { exact: true });
     // 递增 nonce 再搜一次：确保拿的是**新**数据，而不是被缓存挡住的旧结果。
     setSearchNonce((n) => n + 1);
-  }, [query, queryClient, searchNonce]);
+  }, [query, queryClient, searchNonce, searchSources, sourcesKey]);
 
   const handlePlay = (song, list) => play(song, list);
 
@@ -1341,6 +1415,11 @@ const Download = ({ downloadRequest }) => {
           onShowLyric={handleShowLyric}
           isPlaying={isPlaying}
           isPaused={isPaused}
+          sourceOptions={sourceOptions}
+          defaultSourceLabels={defaultSourceLabels}
+          selectedSources={searchSources}
+          onSourcesChange={handleSourcesChange}
+          sourcesReady={Boolean(sourcesQuery.data)}
         />
       )}
 

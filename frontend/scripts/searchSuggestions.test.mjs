@@ -195,8 +195,8 @@ assert.match(
 );
 assert.match(
   downloadSrc,
-  /searchQueryKey\(query, searchNonce\)/,
-  'searchNonce 必须参与 query key，才能让"再搜一次"成为新查询',
+  /searchQueryKey\(query, searchNonce, sourcesKey\)/,
+  'searchNonce（以及来源集合 sourcesKey）必须参与 query key，才能让"再搜一次"成为新查询',
 );
 assert.match(
   downloadSrc,

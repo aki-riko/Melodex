@@ -12,6 +12,12 @@ const SOURCE_LABELS = {
   soda: '汽水音乐',
   fma: 'Free Music Archive',
   internetarchive: 'Internet Archive',
+  // 以下四个只在「来源筛选」里可选(不在默认扇出内),但必须登记全称 ——
+  // 否则 Combobox 会直接显示 `fivesing` / `apple` 这类原始键名。
+  fivesing: '5sing',
+  jamendo: 'Jamendo',
+  joox: 'JOOX',
+  apple: 'Apple Music',
   local: '本地音乐',
 };
 
@@ -35,6 +41,10 @@ const SOURCE_SHORT_LABELS = {
   soda: '汽水',
   fma: 'FMA',
   internetarchive: 'Archive',
+  fivesing: '5sing',
+  jamendo: 'Jamendo',
+  joox: 'JOOX',
+  apple: 'Apple',
   local: '本地',
 };
 
