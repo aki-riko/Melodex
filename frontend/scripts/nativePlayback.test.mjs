@@ -7,6 +7,71 @@ import {
   nativePlaybackSnapshot,
   nativeSeekDiagnostic,
 } from '../src/contexts/nativePlayback.js';
+import { resolveNativePlaybackFailure } from '../src/contexts/nativePlaybackRecovery.js';
+
+// 生产复现(2026-12-14 21:06,Android):网易云 ID 2742480271 的特定版本已下架。
+// 后端探针已明确返回不可重试原因,原生播放器必须据此自动换到另一个可播放版本。
+{
+  const productionSong = {
+    id: '2742480271', source: 'netease', name: '陷阱 (Live)', artist: '王北车', duration: 281,
+  };
+  let probedSong = null;
+  let switchedSong = null;
+  const recoveryOrder = [];
+  const recovery = await resolveNativePlaybackFailure(productionSong, {
+    probePlaybackAvailability: async (song) => {
+      probedSong = song;
+      return {
+        ok: false,
+        retryable: false,
+        reason: '这个版本在当前音乐源已下架（搜到的同名曲目都是其他版本），请换源或换一首',
+      };
+    },
+    onUnavailable: (reason) => recoveryOrder.push(`提示:${reason}`),
+    switchSource: async (song) => {
+      recoveryOrder.push('换源请求');
+      switchedSong = song;
+      return { ...song, id: 'alt-2742480271', source: 'qq' };
+    },
+  });
+  assert.equal(probedSong.id, '2742480271', '探针必须验证生产日志里的原歌曲 ID');
+  assert.equal(switchedSong.id, '2742480271', '换源搜索必须基于失败的真实歌曲');
+  assert.equal(recovery.reason, '这个版本在当前音乐源已下架（搜到的同名曲目都是其他版本），请换源或换一首');
+  assert.equal(recovery.replacement.id, 'alt-2742480271');
+  assert.equal(recovery.replacement.source, 'qq');
+  assert.equal(recovery.sourceUnavailable, true);
+  assert.match(recoveryOrder[0], /^提示:/, '必须先把后端原因提示给用户,再等待换源接口');
+  assert.equal(recoveryOrder[1], '换源请求');
+}
+
+{
+  let switchAttempts = 0;
+  const temporaryFailure = await resolveNativePlaybackFailure(
+    { id: 'temporary', source: 'netease', name: '暂时失败', artist: '歌手' },
+    {
+      probePlaybackAvailability: async () => ({ ok: false, retryable: true, reason: '音乐源正在限流' }),
+      switchSource: async () => {
+        switchAttempts += 1;
+        return null;
+      },
+    },
+  );
+  assert.equal(switchAttempts, 1, '已确认原源失败时仍应尝试一次替代源');
+  assert.equal(temporaryFailure.reason, '音乐源正在限流', '换源失败也要保留后端原因');
+  assert.equal(temporaryFailure.replacement, null);
+
+  let unexpectedSwitch = false;
+  const probeSuccess = await resolveNativePlaybackFailure(
+    { id: 'still-available', source: 'netease', name: '可用', artist: '歌手' },
+    {
+      probePlaybackAvailability: async () => ({ ok: true }),
+      switchSource: async () => { unexpectedSwitch = true; return null; },
+    },
+  );
+  assert.equal(unexpectedSwitch, false, '源仍可用时不能擅自换源');
+  assert.equal(probeSuccess.replacement, null);
+  assert.equal(probeSuccess.sourceUnavailable, false);
+}
 
 assert.equal(isNativeAndroidPlayback({ isNativePlatform: () => true, getPlatform: () => 'android' }), true);
 assert.equal(isNativeAndroidPlayback({ isNativePlatform: () => true, getPlatform: () => 'ios' }), false);
@@ -178,6 +243,9 @@ assert.match(
 );
 assert.match(providerSource, /nativeSeekDiagnostic\(/, 'seek 上报必须复用 nativeSeekDiagnostic 整理字段');
 assert.match(providerSource, /event: 'seek_requested'/, '事件名必须与后端白名单一致');
+assert.match(providerSource, /probePlaybackAvailability/, '原生错误处理必须探测服务端的播放失败原因');
+assert.match(providerSource, /switchSongSource/, '原生错误处理必须接入现有自动换源接口');
+assert.match(providerSource, /setNativeQueue\(nextQueue, resolvedIndex, 0\)/, '换源成功后必须更新原生队列并从替代版本起播');
 
 const diagSource = await readFile(
   new URL('../../backend/internal/web/playback_diagnostics.go', import.meta.url),

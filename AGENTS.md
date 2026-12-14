@@ -1720,6 +1720,7 @@ Melodex 后端**自实现一套轻量 Subsonic 服务端**(挂 `/rest`,非 Navid
 `PlayerContext.js` 同时是状态层(PlayerProvider)与 UI 层(PlayerBar:桌面横条 + 移动迷你条 + 全屏播放页)。`<audio>` 元素全局唯一,桌面/移动共用。
 
 - **播放控制**:播放/暂停、上一首/下一首、进度拖动(seek)、空队列/死链处理。
+- **Android 原生播放失败恢复**(`NativePlayerProvider`):收到 ExoPlayer 错误后对原歌曲发 Range 小请求读取后端播放原因,再调用 `/music/switch_source`;找到替代版本就更新队列并自动播放,找不到时显示后端原因并提示手动换源。每个失败曲目每轮只自动恢复一次,用户重新点播可再次尝试。
 - **播放队列**:`play(song, list)` 设队列(state 副本 `queue` 供面板渲染 + ref `queueRef` 供回调免闭包陈旧);桌面横条 ListMusic 按钮弹队列 popover,移动全屏页内队列覆盖层;点队列项 `playFromQueue` 只切曲不改队列。
 - **4 种播放模式**(自定义 SVG 图标 `PlayModeIcon`):order 顺序(放完停)/ loop 列表循环(放完从头)/ repeat 单曲循环 / shuffle 随机。`pickNext(cur,forward,auto)`:auto 续播时 order 到队尾返 null 停止,手动点上/下一首任何模式都绕回。**默认 loop**,按设备持久化(localStorage `melodex_play_mode`)。
 - **音量**:音量条 + 静音(仅桌面;移动用系统音量),持久化 localStorage `melodex_volume`。

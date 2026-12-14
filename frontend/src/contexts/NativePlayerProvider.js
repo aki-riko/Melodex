@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getStreamUrl, coverProxyUrl, recordPlayHistory, reportPlaybackDiagnostic, saveToServer, serverSaveSucceeded } from '../services/musicdl.js';
+import { getStreamUrl, coverProxyUrl, recordPlayHistory, reportPlaybackDiagnostic, saveToServer, serverSaveSucceeded, probePlaybackAvailability, switchSource as switchSongSource } from '../services/musicdl.js';
 import { normalizeSong } from '../utils/songFields.js';
 import { songIdentityKey } from '../utils/songIdentity.js';
 import { useAuth } from './AuthContext.js';
@@ -29,6 +29,8 @@ import {
   nativeSeekDiagnostic,
 } from './nativePlayback.js';
 import { createStartupTimeline, markStartupStage, startupDiagnosticFields } from './playerStartupTimeline.js';
+import { resolveNativePlaybackFailure } from './nativePlaybackRecovery.js';
+import { sourceLabel } from '../utils/sourceLabels.js';
 
 const VOLUME_KEY = 'melodex_volume';
 const MODE_KEY = 'melodex_play_mode';
@@ -67,6 +69,9 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
   // 连点切歌守卫(见 playSequence.js):只有最后一次点歌的异步调用能推进播放。
   const playSequenceRef = useRef(null);
   if (!playSequenceRef.current) playSequenceRef.current = createPlaySequencer();
+  const playbackRecoverySeqRef = useRef(0);
+  const recoveringSongKeysRef = useRef(new Set());
+  const attemptedRecoverySongKeysRef = useRef(new Set());
   const nowPlayingRef = useRef(null);
   const modeRef = useRef(mode);
   const volumeRef = useRef(volume);
@@ -230,31 +235,6 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
     markStartupStage(startupTimelineRef.current, 'providerMount');
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    const handles = [];
-    const connect = async () => {
-      const stateHandle = await NativePlayback.addListener('playbackState', (state) => {
-        if (!cancelled) applyNativeState(state);
-      });
-      handles.push(stateHandle);
-      const errorHandle = await NativePlayback.addListener('playbackError', (error) => {
-        if (!cancelled) {
-          setIsPaused(true);
-          setNotice(`原生播放器错误：${error?.message || '未知错误'}`);
-        }
-      });
-      handles.push(errorHandle);
-      // 监听真的挂上了 = 原生 controller 可用,这才是原生侧的"播放器就绪"。
-      if (!cancelled) markStartupStage(startupTimelineRef.current, 'playerReady');
-    };
-    connect().catch((error) => setNotice(`连接原生播放器失败：${error?.message || error}`));
-    return () => {
-      cancelled = true;
-      handles.forEach((handle) => handle.remove().catch(() => {}));
-    };
-  }, [applyNativeState]);
-
   const nativeQueue = useCallback((songs) => buildNativeQueue(songs, {
     streamUrl: getStreamUrl,
     coverUrl: coverProxyUrl,
@@ -269,6 +249,102 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
     await NativePlayback.setPlaybackMode({ mode: modeRef.current });
     await NativePlayback.setVolume({ volume: mutedRef.current ? 0 : volumeRef.current });
   }, [nativeQueue]);
+
+  const recoverNativePlayback = useCallback(async (error) => {
+    const song = nowPlayingRef.current;
+    if (!song) {
+      setIsPaused(true);
+      setNotice(`原生播放器错误：${error?.message || '未知错误'}`);
+      return;
+    }
+    const failedKey = songIdentityKey(song);
+    if (recoveringSongKeysRef.current.has(failedKey)
+      || attemptedRecoverySongKeysRef.current.has(failedKey)) return;
+    recoveringSongKeysRef.current.add(failedKey);
+    attemptedRecoverySongKeysRef.current.add(failedKey);
+    const recoverySeq = ++playbackRecoverySeqRef.current;
+    const playToken = playSequenceRef.current.begin();
+    let recoverySongKey = failedKey;
+    const isCurrentRecovery = () => recoverySeq === playbackRecoverySeqRef.current
+      && playSequenceRef.current.isLatest(playToken)
+      && songIdentityKey(nowPlayingRef.current || {}) === recoverySongKey;
+
+    setIsPaused(true);
+    let failureReason = '';
+    try {
+      const { reason, replacement, sourceUnavailable } = await resolveNativePlaybackFailure(song, {
+        probePlaybackAvailability,
+        switchSource: switchSongSource,
+        onUnavailable: (detail) => {
+          if (!isCurrentRecovery()) return;
+          failureReason = detail;
+          setNotice(detail
+            ? `「${song.name}」${detail}，正在自动换源…`
+            : `「${song.name}」当前来源无法播放，正在自动换源…`);
+        },
+      });
+      failureReason = reason;
+      if (!isCurrentRecovery()) return;
+
+      if (!replacement) {
+        if (sourceUnavailable && reason) {
+          setNotice(`「${song.name}」${reason}。未找到可播放的替代版本，请手动换源或换一首。`);
+        } else {
+          setNotice(`「${song.name}」原生播放器错误：${error?.message || '未知错误'}。可尝试手动换源或换一首。`);
+        }
+        return;
+      }
+
+      const nextQueue = queueRef.current.map((item) => (
+        songIdentityKey(item) === failedKey ? replacement : item
+      ));
+      if (!nextQueue.some((item) => songIdentityKey(item) === songIdentityKey(replacement))) {
+        nextQueue.unshift(replacement);
+      }
+      const resolvedIndex = Math.max(0, nextQueue.findIndex((item) => (
+        songIdentityKey(item) === songIdentityKey(replacement)
+      )));
+      recoverySongKey = songIdentityKey(replacement);
+      queueRef.current = nextQueue;
+      setQueue(nextQueue);
+      nowPlayingRef.current = replacement;
+      setNowPlaying(replacement);
+      setProgress({ cur: 0, dur: Number(replacement.duration) || 0 });
+      await setNativeQueue(nextQueue, resolvedIndex, 0);
+      if (!isCurrentRecovery()) return;
+      await NativePlayback.play();
+      if (isCurrentRecovery()) {
+        setNotice(`「${song.name}」已自动切换到${sourceLabel(replacement.source)}。`);
+      }
+    } catch (recoveryError) {
+      if (!isCurrentRecovery()) return;
+      const detail = failureReason || recoveryError?.message || error?.message || '未知错误';
+      setNotice(`「${song.name}」自动换源失败：${detail}。请手动换源或换一首。`);
+    } finally {
+      recoveringSongKeysRef.current.delete(failedKey);
+    }
+  }, [setNativeQueue]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const handles = [];
+    const connect = async () => {
+      const stateHandle = await NativePlayback.addListener('playbackState', (state) => {
+        if (!cancelled) applyNativeState(state);
+      });
+      handles.push(stateHandle);
+      const errorHandle = await NativePlayback.addListener('playbackError', (error) => {
+        if (!cancelled) recoverNativePlayback(error);
+      });
+      handles.push(errorHandle);
+      if (!cancelled) markStartupStage(startupTimelineRef.current, 'playerReady');
+    };
+    connect().catch((error) => setNotice(`连接原生播放器失败：${error?.message || error}`));
+    return () => {
+      cancelled = true;
+      handles.forEach((handle) => handle.remove().catch(() => {}));
+    };
+  }, [applyNativeState, recoverNativePlayback]);
 
   useEffect(() => {
     if (restoredRef.current) return;
@@ -307,6 +383,7 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
     const target = normalizeSong(song);
     const nextQueue = (Array.isArray(list) && list.length ? list : [target]).map(normalizeSong);
     const targetKey = songIdentityKey(target);
+    attemptedRecoverySongKeysRef.current.delete(targetKey);
     const startIndex = Math.max(0, nextQueue.findIndex((item) => songIdentityKey(item) === targetKey));
     queueRef.current = nextQueue;
     setQueue(nextQueue);
