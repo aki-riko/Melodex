@@ -1823,8 +1823,13 @@ chunked;现在 `[stream-range] probe failed` 会记录失败原因(status/conten
 >   `download_records.max(created_at)` 停在挂载失效时刻。
 >   **立即恢复**:`docker restart melodex`(重建 bind mount),随后用
 >   `touch data/downloads/.w && rm data/downloads/.w` 确认可写。
->   **根治**(属宿主基础设施,须单独批准):去掉 `x-systemd.automount,x-systemd.idle-timeout`
->   改常驻挂载,别再让这条 NFS 自动卸载。
+>   **已根治(2026-12-14)**:fstab 里去掉 `x-systemd.idle-timeout=600`、加 `nofail`,
+>   保留 `x-systemd.automount`(按需挂载,但永不空闲卸载);改前备份
+>   `/etc/fstab.bak-20261214-melodex`。运行时用
+>   `/run/systemd/system/mnt-nas-data.automount.d/50-no-idle.conf`
+>   (`TimeoutIdleSec=0`)+ `daemon-reload` 立即生效,无需卸载/重启;
+>   `systemctl show mnt-nas-data.automount -p TimeoutIdleUSec` 应为 `infinity`。
+>   重启后由 fstab 生成的 automount 单元本身已不带超时。
 > 下面仍保留 99 时代的历史记录,按需参考,不要照抄路径。
 
 - 代码在 NAS **`/mnt/user/appdata/melodex-src`**（2026-11-23 核实；旧文档写的 `/mnt/cache/appdata/...`
