@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -81,7 +82,43 @@ func FetchBytesWithMime(urlString, source string) ([]byte, string, error) {
 }
 
 func FetchResourceBytesWithMime(urlString, source string) ([]byte, string, error) {
-	return fetchBytesSingle(urlString, source)
+	data, contentType, err := fetchBytesSingle(urlString, source)
+	if err == nil && len(data) > 0 {
+		return data, contentType, nil
+	}
+	// 历史汽水封面 URL 是裸的字节 CDN 资源路径, 上游现在回 400; 补上图片处理后缀
+	// 才能取到。只影响 source=soda 的封面旧数据, 新搜索结果已在 sidecar 侧修正。
+	if retryURL, ok := sodaCoverFallbackURL(urlString, source); ok {
+		if retryData, retryType, retryErr := fetchBytesSingle(retryURL, source); retryErr == nil && len(retryData) > 0 {
+			return retryData, retryType, nil
+		}
+	}
+	return data, contentType, err
+}
+
+// sodaCoverFallbackURL 给旧版汽水封面 URL 补字节系图片 CDN 的缩放后缀。
+//
+// 实测(2026-12, 真实 CDN): 裸 /img/<uri> 回 400; 追加 ~c5_500x500.webp 回 200 webp
+// (6~21KB)。只接受 douyinpic 的 /img/ 路径且尚未带 ~ / 查询串的 URL, 不做任意改写。
+func sodaCoverFallbackURL(rawURL, source string) (string, bool) {
+	if strings.TrimSpace(source) != "soda" {
+		return "", false
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Hostname() == "" {
+		return "", false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host != "douyinpic.com" && !strings.HasSuffix(host, ".douyinpic.com") {
+		return "", false
+	}
+	if !strings.HasPrefix(parsed.Path, "/img/") {
+		return "", false
+	}
+	if strings.Contains(parsed.Path, "~") || parsed.RawQuery != "" {
+		return "", false
+	}
+	return rawURL + "~c5_500x500.webp", true
 }
 
 func fetchBytesSingle(urlString, source string) ([]byte, string, error) {

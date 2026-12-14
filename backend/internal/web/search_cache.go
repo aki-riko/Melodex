@@ -32,7 +32,9 @@ const searchCacheBackgroundRefreshRows = 20
 // rank-v9: 同名不同歌只保留主版本的原唱标记(pruneSameTitleOriginals, 2026-12-13)。
 // 序列化形状没变, 但缓存里的**徽章内容与顺序**会不同 —— 不 bump 的话旧行(TTL 24h)
 // 会继续带着指错歌的原唱徽章, 用户重搜同一个词也看不到修复, 会以为没部署成功。
-const searchRankingCacheVersion = "rank-v9"
+// rank-v10: 汽水封面 URL 补上字节 CDN 的 ~c5_500x500.webp 后缀(裸路径上游回 400)。
+// 形状没变, 但旧行会在 24h 内继续返回取不到图的封面, 看起来像封面修复没生效。
+const searchRankingCacheVersion = "rank-v10"
 
 // native-v4: 网易接上了原生歌词片段检索(netease_source.py, type=1006), 歌词搜索结果
 // 的形状/来源都变了; 同理不 bump 的话旧行会在 24h 内继续返回"只有 QQ 命中 + 其余源歌名

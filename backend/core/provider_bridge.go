@@ -429,7 +429,15 @@ func providerMediaFromTrack(track providermodel.Track) (ProviderMedia, bool) {
 	if urlStr == "" || track.IsInvalid {
 		return ProviderMedia{}, false
 	}
-	return ProviderMedia{URL: urlStr, PlayAuth: strings.TrimSpace(track.Extra["play_auth"])}, true
+	playAuth := strings.TrimSpace(track.Extra["play_auth"])
+	// 汽水音频是加密的: 地址必须配 play_auth 才能解密, 只带 URL 的条目等于不可用。
+	// 2026-12 生产事故: 按 ID 取址写入解析缓存时漏了 play_auth, 之后 10 分钟内
+	// 同一次下载重试命中缓存 → 3ms 内报 "provider returned no soda play auth"。
+	// 这里把它当作未命中, 让调用方回退到按 ID/搜取址重新拿一份完整结果。
+	if strings.TrimSpace(track.Source) == "soda" && playAuth == "" {
+		return ProviderMedia{}, false
+	}
+	return ProviderMedia{URL: urlStr, PlayAuth: playAuth}, true
 }
 
 // resolveProviderMediaByID 按歌曲 ID 直接取址。
@@ -470,6 +478,15 @@ func resolveProviderMediaByID(source string, song *providermodel.Track, cookie s
 			}
 			resolved.Extra["has_lossless"] = "1"
 		}
+	}
+	// play_auth 必须一起写进缓存: 汽水的解密依赖它, 漏掉就会得到一条"有地址但放不了"
+	// 的缓存记录(2026-12 生产日志里 3.8ms 的 "no soda play auth" 正是缓存命中)。
+	// 其他源没有这个字段, 空值时保持 Extra 原样。
+	if playAuth := strings.TrimSpace(response.PlayAuth); playAuth != "" {
+		if resolved.Extra == nil {
+			resolved.Extra = make(map[string]string, 1)
+		}
+		resolved.Extra["play_auth"] = playAuth
 	}
 	cacheProviderSong(resolved, cookie)
 	return ProviderMedia{URL: urlStr, PlayAuth: strings.TrimSpace(response.PlayAuth)}, true

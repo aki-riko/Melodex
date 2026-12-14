@@ -905,3 +905,77 @@ func TestProviderResolveByIDIncludesSoda(t *testing.T) {
 		}
 	}
 }
+
+// 汽水按 ID 取址写入解析缓存时必须保留 play_auth。
+// 2026-12 生产事故: 缓存里只有 URL, 10 分钟内重试下载 3.8ms 就失败
+// "provider returned no soda play auth" —— 下载解密必须用 play_auth。
+func TestSodaResolveCacheKeepsPlayAuth(t *testing.T) {
+	resetProviderBridgeStateForTest()
+	defer resetProviderBridgeStateForTest()
+
+	var resolveCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/resolve":
+			resolveCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"url": "https://media.example.test/soda.m4a", "ext": "m4a", "play_auth": "auth-1",
+			})
+		default:
+			t.Errorf("unexpected provider request: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	t.Setenv(providerBridgeURLEnv, server.URL)
+
+	song := providermodel.Track{ID: "7714177045902690354", Source: "soda", Name: "学姐生日快乐", Artist: "南瓜"}
+	media, err := ResolveProviderMedia(&song)
+	if err != nil || media.URL == "" || media.PlayAuth != "auth-1" {
+		t.Fatalf("media = %#v, err = %v", media, err)
+	}
+	// 第二次必须命中解析缓存, 且 play_auth 不能丢。
+	media, err = ResolveProviderMedia(&song)
+	if err != nil || media.PlayAuth != "auth-1" {
+		t.Fatalf("cached media = %#v, err = %v", media, err)
+	}
+	if resolveCalls.Load() != 1 {
+		t.Fatalf("resolve calls = %d, 期望缓存命中只打一次上游", resolveCalls.Load())
+	}
+}
+
+// 汽水缓存条目缺 play_auth 必须视为未命中(让调用方回退重新取址),
+// 不能返回一份放不了/下不了的结果; 其他源没有这个字段, 保持原行为。
+func TestSodaCachedMediaRequiresPlayAuth(t *testing.T) {
+	if media, ok := providerMediaFromTrack(providermodel.Track{
+		ID: "1", Source: "soda", URL: "https://media.example.test/x.m4a",
+	}); ok || media.URL != "" {
+		t.Fatalf("soda 无 play_auth 不得命中: %#v", media)
+	}
+	if media, ok := providerMediaFromTrack(providermodel.Track{
+		ID: "1", Source: "netease", URL: "https://media.example.test/x.mp3",
+	}); !ok || media.URL == "" {
+		t.Fatalf("非汽水源无 play_auth 仍应可用: %#v", media)
+	}
+}
+
+// 旧版汽水封面 URL(裸 CDN 路径)上游回 400, 取封面时补 ~c5_500x500.webp。
+func TestSodaCoverFallbackURL(t *testing.T) {
+	cases := []struct {
+		url, source, want string
+		ok                bool
+	}{
+		{"https://p3-luna.douyinpic.com/img/tos-cn-v-abc", "soda", "https://p3-luna.douyinpic.com/img/tos-cn-v-abc~c5_500x500.webp", true},
+		{"https://p6-luna.douyinpic.com/img/tos-cn-v-abc", " soda ", "https://p6-luna.douyinpic.com/img/tos-cn-v-abc~c5_500x500.webp", true},
+		{"https://p3-luna.douyinpic.com/img/tos-cn-v-abc~c5_500x500.webp", "soda", "", false},
+		{"https://p3-luna.douyinpic.com/img/tos-cn-v-abc?x=1", "soda", "", false},
+		{"https://example.com/img/tos-cn-v-abc", "soda", "", false},
+		{"https://p3-luna.douyinpic.com/other/x", "soda", "", false},
+		{"https://p3-luna.douyinpic.com/img/tos-cn-v-abc", "netease", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := sodaCoverFallbackURL(tc.url, tc.source)
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("sodaCoverFallbackURL(%q,%q) = %q,%v; 期望 %q,%v", tc.url, tc.source, got, ok, tc.want, tc.ok)
+		}
+	}
+}

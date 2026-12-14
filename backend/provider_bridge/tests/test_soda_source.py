@@ -128,7 +128,7 @@ class SodaParsingTests(unittest.TestCase):
         self.assertEqual(song["ext"], "m4a")
         self.assertEqual(song["url"], "https://cdn/high.m4a")
         self.assertEqual(song["extra"]["play_auth"], "auth-high")
-        self.assertEqual(song["cover"], "https://p3-luna.douyinpic.com/img/tos-cn-v-abc")
+        self.assertEqual(song["cover"], "https://p3-luna.douyinpic.com/img/tos-cn-v-abc~c5_500x500.webp")
         self.assertFalse(song["is_invalid"])
         self.assertEqual(song["source"], "soda")
 

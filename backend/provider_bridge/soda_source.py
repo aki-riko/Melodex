@@ -227,7 +227,10 @@ def _cover_url(track: dict[str, Any]) -> str:
     uri = strict_string(cover.get("uri"))
     if not urls or not uri:
         return ""
-    return f"{strict_string(urls[0])}{uri}"
+    # 字节系图片 CDN 不接受裸资源路径(实测 400), 必须带图片处理后缀。
+    # 用 ~c5_500x500.webp(实测 6~21KB webp); 不用 url_cover.template_prefix 的
+    # "-image.image" 后缀 —— 那是 8.5MB 原图, 会把封面磁盘缓存吃满。
+    return f"{strict_string(urls[0])}{uri}~c5_500x500.webp"
 
 
 def _artist_names(track: dict[str, Any]) -> str:
