@@ -263,9 +263,16 @@ check(() => {
     /collectionKind\s*!==\s*'imported'\s*\|\|\s*song\?\.db_id\s*!=\s*null/,
     '导入歌单里平台曲目(没有 db_id)不得出行内「移除」—— 平台曲目没有本地明细行,点了必然 400',
   );
+  // 2026-12:移除项的判断结果被抽成局部 removable(同一行还要用它决定
+  // removeIsFavorite),但语义不变 —— 必须仍是「按行判断」而不是无条件给 onRemove。
   assert.match(
     myPlaylistCode,
-    /onRemove=\{rowRemovable\(song\)\s*\?\s*handleRemove\s*:\s*undefined\}/,
+    /const\s+removable\s*=\s*rowRemovable\(song\)/,
+    'SongRow 的移除资格必须先按行算出(导入歌单只对本地加入的歌开放)',
+  );
+  assert.match(
+    myPlaylistCode,
+    /onRemove=\{removable\s*\?\s*handleRemove\s*:\s*undefined\}/,
     'SongRow 的 onRemove 必须按行判断(导入歌单只对本地加入的歌开放)',
   );
 }, '导入歌单的移除边界');

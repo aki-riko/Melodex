@@ -338,24 +338,29 @@ export default function MyPlaylist() {
         <>
           <SongListHeader />
           <div className="space-y-0.5">
-            {list.visible.map((song, i) => (
-              <SongRow
-                key={songIdentityKey(song)}
-                song={song}
-                index={i}
-                isPlaying={isPlaying(song)}
-                // 队列必须是**过滤后**的列表：否则显示的是筛选结果，
-                // 播完一首却混进没显示的歌，表现为"下一首不对劲"。
-                onPlay={(s) => play(s, filter.filtered)}
-                isPaused={isPaused}
-                onTogglePlayback={togglePlay}
-                onShowLyric={songLyric.open}
-                onRemove={rowRemovable(song) ? handleRemove : undefined}
-                onFavoriteChange={handleRowFavoriteChange}
-                removeTitle={rowRemoveTitle}
-                removeHint={rowRemoveHint}
-              />
-            ))}
+            {list.visible.map((song, i) => {
+              const removable = rowRemovable(song);
+              return (
+                <SongRow
+                  key={songIdentityKey(song)}
+                  song={song}
+                  index={i}
+                  isPlaying={isPlaying(song)}
+                  // 队列必须是**过滤后**的列表：否则显示的是筛选结果，
+                  // 播完一首却混进没显示的歌，表现为"下一首不对劲"。
+                  onPlay={(s) => play(s, filter.filtered)}
+                  isPaused={isPaused}
+                  onTogglePlayback={togglePlay}
+                  onShowLyric={songLyric.open}
+                  onRemove={removable ? handleRemove : undefined}
+                  // 「我喜欢」页的移除项就是取消收藏,菜单里不再重复一项「取消收藏」。
+                  removeIsFavorite={removable && collectionKind === 'favorite'}
+                  onFavoriteChange={handleRowFavoriteChange}
+                  removeTitle={rowRemoveTitle}
+                  removeHint={rowRemoveHint}
+                />
+              );
+            })}
             {list.hasMore && (
               <div ref={list.sentinelRef} className="h-px" aria-hidden="true" />
             )}

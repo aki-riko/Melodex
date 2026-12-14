@@ -62,6 +62,7 @@
     "test:downloads": "node scripts/serverDownloads.test.mjs",
     "test:offline": "node scripts/offlineCacheKey.test.mjs",
     "test:collection-route": "node scripts/collectionRoute.test.mjs",
+    "test:row-menu": "node scripts/songRowMenu.test.mjs",
     "test:desktop-shell": "node scripts/desktopShell.test.mjs",
     "test:shell-commands": "node ../desktop/scripts/shellCommandManifest.test.mjs",
     "test:desktop-lyrics": "node ../desktop/ui/lyricsSettings.test.mjs && node ../desktop/ui/lyricsCore.test.mjs && node ../desktop/ui/desktopLyrics.runtime.test.mjs && node scripts/desktopLyricsSettingsToggle.test.mjs && node scripts/switchContrast.test.mjs",

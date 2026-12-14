@@ -229,6 +229,9 @@ const SongRow = ({
   onRemove,
   removeTitle = '从歌单移除',
   removeHint = '只从当前歌单移除',
+  // 「移除」这一项本身就是取消收藏(「我喜欢」歌单页)。
+  // 此时菜单里的「取消收藏」与它是同一个动作,必须只留一个 —— 见下方菜单注释。
+  removeIsFavorite = false,
   onFavoriteChange,
 }) => {
   const rowSong = useMemo(() => normalizeSong(song), [song]);
@@ -652,18 +655,37 @@ const SongRow = ({
         </button>
       </div>
 
+      {/* 菜单按「对这首歌做什么」分四组,组内才是同类项:
+          ① 用它(播放 / 加入歌单 / 看歌词)
+          ② 留下它(收藏 / 存到服务器 / 缓存到本机)
+          ③ 检查它(验音质/可播 —— 低频诊断,单独一组)
+          ④ 移除(危险操作,永远最后)
+          此前的顺序是「播放/验活 → 存服务器/缓存本机/收藏/加歌单/看词 → 移除」,
+          保存类和内容类交错;而「我喜欢」页里「取消收藏」与「取消喜欢」还同时出现
+          (两者都是取消收藏,一个走收藏接口、一个走歌单移除接口),看着就是重复项。 */}
       <MenuPopover anchorRef={menuBtnRef} open={openMenu} onClose={closeMenu} width="w-64">
         <MenuItem icon={Play} label="播放" hint="立即播放这首歌" onClick={runMenuAction(() => onPlay(rowSong))} />
-        <MenuItem
-          icon={inspectState === 'ok' ? Check : RotateCw}
-          label={inspectState === 'ok' ? '重新验音质/可播' : inspectState === 'fail' ? '重试验音质/可播' : '验音质/可播'}
-          hint="只检查当前这一首"
-          onClick={runMenuAction(handleInspect)}
-          disabled={offline || inspectState === 'checking'}
-          busy={inspectState === 'checking'}
-          danger={inspectState === 'fail'}
-        />
+        <MenuItem icon={ListPlus} label="加入歌单" hint="组织到自建歌单" onClick={runMenuAction(handleAddToPlaylist)} disabled={offline} />
+        {onShowLyric && (
+          <MenuItem
+            icon={FileText}
+            label="查看歌词"
+            hint="打开 LRC 文本"
+            onClick={runMenuAction(() => onShowLyric(rowSong))}
+          />
+        )}
         <MenuDivider />
+        {/* 「我喜欢」页的移除项本身就是取消收藏,这里不再重复一项。 */}
+        {!removeIsFavorite && (
+          <MenuItem
+            icon={Heart}
+            label={favorited ? '取消收藏' : '收藏到「我喜欢」'}
+            hint={favorited ? '从我喜欢里移除' : '同时会静默存到服务器'}
+            onClick={runMenuAction(handleFavorite)}
+            disabled={offline || favBusy}
+            busy={favBusy}
+          />
+        )}
         <MenuItem
           icon={dlState === 'done' ? Check : dlState === 'fail' ? RotateCw : Download}
           label={dlState === 'done' ? '已存到服务器' : dlState === 'fail' ? '重试存到服务器' : '存到服务器'}
@@ -684,23 +706,16 @@ const SongRow = ({
             danger={cacheState === 'fail'}
           />
         )}
+        <MenuDivider />
         <MenuItem
-          icon={Heart}
-          label={favorited ? '取消收藏' : '收藏到「我喜欢」'}
-          hint={favorited ? '从我喜欢里移除' : '同时会静默存到服务器'}
-          onClick={runMenuAction(handleFavorite)}
-          disabled={offline || favBusy}
-          busy={favBusy}
+          icon={inspectState === 'ok' ? Check : RotateCw}
+          label={inspectState === 'ok' ? '重新验音质/可播' : inspectState === 'fail' ? '重试验音质/可播' : '验音质/可播'}
+          hint="只检查当前这一首"
+          onClick={runMenuAction(handleInspect)}
+          disabled={offline || inspectState === 'checking'}
+          busy={inspectState === 'checking'}
+          danger={inspectState === 'fail'}
         />
-        <MenuItem icon={ListPlus} label="加入歌单" hint="组织到自建歌单" onClick={runMenuAction(handleAddToPlaylist)} disabled={offline} />
-        {onShowLyric && (
-          <MenuItem
-            icon={FileText}
-            label="查看歌词"
-            hint="打开 LRC 文本"
-            onClick={runMenuAction(() => onShowLyric(rowSong))}
-          />
-        )}
         {onRemove && (
           <>
             <MenuDivider />
@@ -739,6 +754,7 @@ const sameRowProps = (prev, next) => (
   && prev.lyricQuery === next.lyricQuery
   && prev.removeTitle === next.removeTitle
   && prev.removeHint === next.removeHint
+  && prev.removeIsFavorite === next.removeIsFavorite
   && prev.onTogglePlayback === next.onTogglePlayback
   && prev.onFavoriteChange === next.onFavoriteChange
 );
