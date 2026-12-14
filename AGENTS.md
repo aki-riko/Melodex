@@ -1812,6 +1812,19 @@ chunked;现在 `[stream-range] probe failed` 会记录失败原因(status/conten
 > - 110 的 SSH 别名是 `192.168.1.110`,`~/.ssh/config` 里配了专属密钥;
 >   **必须用 Windows OpenSSH**(`/c/Windows/System32/OpenSSH/ssh.exe`),Git Bash 自带 ssh
 >   读不到 Windows 的 agent,会报 `error in libcrypto: unsupported` 后 `Permission denied`。
+> - **下载目录是 NFS bind mount,会因宿主 automount 空闲卸载而失联(2026-12-14 事故)**。
+>   110 的 `/etc/fstab` 用 `x-systemd.automount,x-systemd.idle-timeout=600` 挂
+>   `192.168.1.99:/mnt/user/data`,compose 再把子目录 `data/media/link/音乐` bind 进容器。
+>   容器内的 bind mount **不算 automount 的使用**,宿主空闲 10 分钟卸载再挂载后,
+>   容器里的句柄变 `Stale file handle`,所有源的 `save_local=1` 全部 500:
+>   `[download] save to server failed ... mkdir data/downloads: file exists`
+>   (Go 的 `MkdirAll` 在 ESTALE 后补 mkdir → EEXIST,所以报错看起来像"目录已存在")。
+>   **判据**:`docker exec melodex sh -c 'ls data/downloads'` 报 Stale;宿主 `ls` 正常;
+>   `download_records.max(created_at)` 停在挂载失效时刻。
+>   **立即恢复**:`docker restart melodex`(重建 bind mount),随后用
+>   `touch data/downloads/.w && rm data/downloads/.w` 确认可写。
+>   **根治**(属宿主基础设施,须单独批准):去掉 `x-systemd.automount,x-systemd.idle-timeout`
+>   改常驻挂载,别再让这条 NFS 自动卸载。
 > 下面仍保留 99 时代的历史记录,按需参考,不要照抄路径。
 
 - 代码在 NAS **`/mnt/user/appdata/melodex-src`**（2026-11-23 核实；旧文档写的 `/mnt/cache/appdata/...`
@@ -2182,6 +2195,22 @@ signer 不映射宿主端口,只有 compose 网络内的 provider 能访问;`dev
 `soda_signer_state` 卷,重建容器不换设备号。镜像 `ghcr.io/aki-riko/melodex-soda-signer`
 由 `docker-publish.yml` 发布(约 1.5GB,主要是 Wine)。
 未配置时汽水源抛 `SodaSignerUnavailable`,**不再静默返回空列表**(否则会被读成"这个词没歌")。
+
+#### 汽水下载两处已修的真实缺陷(2026-12-14)
+
+1. **按 ID 取址写解析缓存时漏了 `play_auth`**(`core/provider_bridge.go`
+   `resolveProviderMediaByID`)。第一次取址成功,10 分钟缓存期内重试下载命中缓存 →
+   `providerMediaFromTrack` 返回"有 URL、无 play_auth" → 3.8ms 内报
+   `provider returned no soda play auth`(生产日志实测)。现写缓存时一并保存
+   `play_auth`;`providerMediaFromTrack` 对汽水要求 play_auth 非空,缺了就视为
+   未命中、回退重新取址。非汽水源无此字段,行为不变。
+2. **封面 URL 少了字节 CDN 的图片处理后缀**。`album.url_cover` 的 `urls[0]+uri`
+   裸路径上游现在回 400(`p3-luna.douyinpic.com/img/...`)。正确写法是追加
+   `~c5_500x500.webp`(实测 200 webp,6~21KB;`template_prefix` 的
+   `-image.image` 是 8.5MB 原图,不能用)。sidecar 已修正;Go 侧
+   `FetchResourceBytesWithMime` 对 `source=soda` 且尚未带后缀的旧 URL 做同一兜底,
+   历史歌单里的汽水封面无需迁移数据。搜索缓存 bump 到 `rank-v10` 让 24h 内的
+   旧封面行失效。
 
 **Wine 容器的三个坑(2026-12-12 实测踩到)**:
 - **Wine 下的 Node 打不开管道类型的 stdout/stderr**,启动即 `Error: open EBADF`。
