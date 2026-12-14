@@ -59,7 +59,6 @@ import ScrollRow from '../ui/ScrollRow';
 import EmptyState from '../ui/EmptyState';
 import DetailHeader from '../ui/DetailHeader';
 import { MEDIA_CARD_ROW_WIDTH, mediaCardClass } from '../ui/mediaCard';
-import { LyricDialog, useSongLyric } from './useSongLyric';
 import LoadingState from './LoadingState';
 import { cn } from '../ui/cn';
 
@@ -442,7 +441,7 @@ const DiscoverPane = ({ state, onOpen, onRetry }) => {
 
 // ===== 远端歌单/专辑详情 =====
 const RemoteCollectionDetail = ({
-  meta, kind = 'playlist', state, onBack, onPlay, onTogglePlayback, onShowLyric, isPlaying, isPaused,
+  meta, kind = 'playlist', state, onBack, onPlay, onTogglePlayback, isPlaying, isPaused,
   backLabel, contextLabel,
 }) => {
   const songs = state.data?.songs || [];
@@ -574,7 +573,6 @@ const RemoteCollectionDetail = ({
                 isPaused={isPaused}
                 onTogglePlayback={onTogglePlayback}
                 onPlay={(s) => onPlay(s, songs)}
-                onShowLyric={onShowLyric}
               />
             ))}
           </div>
@@ -587,7 +585,7 @@ const RemoteCollectionDetail = ({
 // ===== 搜索面板 =====
 const SearchPane = ({
   keyword, setKeyword, onSubmit, runSearch, onClearSearchCache, query, state,
-  onOpenAlbum, onOpenPlaylist, onPlay, onTogglePlayback, onShowLyric, isPlaying, isPaused,
+  onOpenAlbum, onOpenPlaylist, onPlay, onTogglePlayback, isPlaying, isPaused,
   sourceOptions, defaultSourceLabels, selectedSources, onSourcesChange, sourcesReady,
 }) => {
   const allSongs = state.data?.songs || [];
@@ -1162,7 +1160,6 @@ const SearchPane = ({
                     isPaused={isPaused}
                     onTogglePlayback={onTogglePlayback}
                     onPlay={(s) => onPlay(s, songs)}
-                    onShowLyric={onShowLyric}
                     lyricQuery={query}
                   />
                 ))}
@@ -1184,9 +1181,6 @@ const SearchPane = ({
   );
 };
 
-// ===== 歌词弹窗 =====
-// 组件本体与加载状态机已抽到 useSongLyric.jsx(三个页面共用,见那里的说明)。
-
 // ===== 页面 =====
 const Download = ({ downloadRequest }) => {
   const { play, isPlaying, isPaused, togglePlay } = usePlayer();
@@ -1196,7 +1190,6 @@ const Download = ({ downloadRequest }) => {
   const [query, setQuery] = useState('');
   const [openPlaylist, setOpenPlaylist] = useState(null);
   const [openAlbum, setOpenAlbum] = useState(null);
-  const songLyric = useSongLyric();
   // searchNonce 必须在使用它的 useQuery **之前**声明（否则是 TDZ，会直接抛
   // "Cannot access 'searchNonce' before initialization"，整个找歌页白屏）。
   // 语义见 submitSearch 上的注释：同一个词再搜一次 = 一次真正的新查询。
@@ -1373,8 +1366,6 @@ const Download = ({ downloadRequest }) => {
 
   const handlePlay = (song, list) => play(song, list);
 
-  const handleShowLyric = songLyric.open;
-
   const switchTab = (next) => {
     setTab(next);
     setOpenPlaylist(null);
@@ -1412,7 +1403,6 @@ const Download = ({ downloadRequest }) => {
           onOpenPlaylist={setOpenPlaylist}
           onPlay={handlePlay}
           onTogglePlayback={togglePlay}
-          onShowLyric={handleShowLyric}
           isPlaying={isPlaying}
           isPaused={isPaused}
           sourceOptions={sourceOptions}
@@ -1431,7 +1421,6 @@ const Download = ({ downloadRequest }) => {
           onBack={() => setOpenAlbum(null)}
           onPlay={handlePlay}
           onTogglePlayback={togglePlay}
-          onShowLyric={handleShowLyric}
           isPlaying={isPlaying}
           isPaused={isPaused}
         />
@@ -1447,7 +1436,6 @@ const Download = ({ downloadRequest }) => {
           contextLabel="歌单"
           onPlay={handlePlay}
           onTogglePlayback={togglePlay}
-          onShowLyric={handleShowLyric}
           isPlaying={isPlaying}
           isPaused={isPaused}
         />
@@ -1464,13 +1452,11 @@ const Download = ({ downloadRequest }) => {
           onBack={() => setOpenPlaylist(null)}
           onPlay={handlePlay}
           onTogglePlayback={togglePlay}
-          onShowLyric={handleShowLyric}
           isPlaying={isPlaying}
           isPaused={isPaused}
         />
       )}
 
-      <LyricDialog {...songLyric.viewProps} />
     </div>
   );
 };

@@ -80,7 +80,6 @@
     "test:icons": "node scripts/build-icons.mjs --check",
     "preview": "vite preview",
     "test:provider-contract": "node scripts/playerProviderContract.test.mjs",
-    "test:lyric-single-source": "node scripts/lyricDialogSingleSource.test.mjs",
     "test:row-listeners": "node scripts/rowListenerBudget.test.mjs",
     "mutate:position-save": "node ../desktop/ui/mutatePositionSave.mjs",
     "test:favorite-dedup": "node scripts/favoriteDownloadDedup.test.mjs",

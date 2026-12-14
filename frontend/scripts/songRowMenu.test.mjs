@@ -14,10 +14,14 @@
 //      交错,收藏夹在中间;「验音质」这种低频诊断反而占了第二行的位置。
 //
 // 现在的分组(自上而下),本测试逐条锁死:
-//   ① 用它:      播放 / 加入歌单 / 查看歌词
+//   ① 用它:      播放 / 加入歌单
 //   ② 留下它:    收藏(或「我喜欢」页不重复) / 存到服务器 / 缓存到本机
-//   ③ 检查它:    验音质/可播(低频诊断,单独一组)
+//   ③ 检查它:    验音质/可播(低频诊断;**已存到服务器时整组隐藏** —— 播放走 NAS 副本,验活没意义)
 //   ④ 移除:      危险操作,永远最后
+//
+// 2026-12 追加:用户判定「查看歌词」(只显示 LRC 原文的弹窗)是鸡肋,连同
+// useSongLyric 弹窗一起移除;播放页/播放条的滚动歌词是另一套实现,不受影响。
+// 下面用反向断言防止这个入口被"顺手"加回来。
 //
 // 运行: node scripts/songRowMenu.test.mjs   (或 npm run test:row-menu)
 
@@ -53,7 +57,6 @@ const menu = menuStart >= 0 && menuEnd > menuStart ? songRow.slice(menuStart, me
 const HINT = {
   play: '立即播放这首歌',
   addToPlaylist: '组织到自建歌单',
-  lyric: '打开 LRC 文本',
   favorite: '同时会静默存到服务器',
   download: '长期保存进 NAS 曲库，任何设备可听',
   cache: '存进当前浏览器，可离线听',
@@ -75,7 +78,6 @@ check(() => {
   const order = [
     ['播放', HINT.play],
     ['加入歌单', HINT.addToPlaylist],
-    ['查看歌词', HINT.lyric],
     ['收藏', HINT.favorite],
     ['存到服务器', HINT.download],
     ['缓存到本机', HINT.cache],
@@ -121,6 +123,25 @@ check(() => {
 }, 'MyPlaylist 接线');
 
 check(() => {
+  // 「已存到服务器」时不该再出现验活 —— 播放走 NAS 副本,在线源可不可播与用户无关。
+  assert.match(
+    songRow,
+    /const hasServerSave = downloadedToServer \|\| dlState === 'done'/,
+    '「已存到服务器」判据必须是 downloadedToServer(上下文)或 dlState=done(本次刚存完)',
+  );
+  const inspectAt = at(HINT.inspect);
+  const guardAt = menu.lastIndexOf('!hasServerSave', inspectAt);
+  assert.ok(guardAt >= 0, '验音质/可播必须由 {!hasServerSave && …} 守门;现在已存到服务器也照样出现');
+}, '已存服务器不显示验活');
+
+check(() => {
+  // 反向断言:「查看歌词」入口与只读 LRC 弹窗已整体移除,别被顺手加回来。
+  assert.doesNotMatch(songRow, /onShowLyric/, 'SongRow 不得再有 onShowLyric(歌词弹窗已移除)');
+  assert.ok(!menu.includes('打开 LRC 文本'), '菜单里不得再出现「查看歌词」');
+  assert.doesNotMatch(myPlaylist, /onShowLyric/, 'MyPlaylist 不得再接歌词弹窗');
+}, '歌词入口不得复活');
+
+check(() => {
   // 危险区必须在最后,且结束菜单 —— 不许在后面再挂普通项。
   const removeAt = at(HINT.remove);
   const tail = menu.slice(removeAt);
@@ -136,4 +157,4 @@ if (failures.length) {
   process.exit(1);
 }
 
-console.log('歌曲行菜单结构门禁通过:分组顺序 / 收藏去重 / 危险操作收尾。');
+console.log('歌曲行菜单结构门禁通过:分组顺序 / 收藏去重 / 已存服务器不显示验活 / 歌词入口已移除 / 危险操作收尾。');

@@ -22,7 +22,6 @@ import Button from '../ui/Button';
 import StatusLine from '../ui/StatusLine';
 import EmptyState from '../ui/EmptyState';
 import DetailHeader from '../ui/DetailHeader';
-import { LyricDialog, useSongLyric } from './useSongLyric';
 import ImportProgressBar from './ImportProgressBar';
 import { MenuPopover, MenuItem } from '../ui/Menu';
 import { useBackLayer } from '../contexts/backNavigation.js';
@@ -45,7 +44,6 @@ const EMPTY_SONGS = [];
 export default function MyPlaylist() {
   // {collectionId, name?, kind?}:只是「要打开哪个歌单」,不是数据本身。
   const [selection, setSelection] = useState(null);
-  const songLyric = useSongLyric();
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef(null);
 
@@ -351,7 +349,6 @@ export default function MyPlaylist() {
                   onPlay={(s) => play(s, filter.filtered)}
                   isPaused={isPaused}
                   onTogglePlayback={togglePlay}
-                  onShowLyric={songLyric.open}
                   onRemove={removable ? handleRemove : undefined}
                   // 「我喜欢」页的移除项就是取消收藏,菜单里不再重复一项「取消收藏」。
                   removeIsFavorite={removable && collectionKind === 'favorite'}
@@ -367,8 +364,6 @@ export default function MyPlaylist() {
           </div>
         </>
       )}
-
-      <LyricDialog {...songLyric.viewProps} />
     </div>
   );
 }

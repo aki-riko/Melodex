@@ -143,7 +143,6 @@ jobs:
           npm run test:duration
           npm run test:modal-layer
           npm run test:provider-contract
-          npm run test:lyric-single-source
           npm run test:row-listeners
           # 歌单取数/移除边界(2026-12):同一歌单只发 1 次请求,且平台导入歌单里
           # 平台自带的歌不出行内「移除」(没有本地明细行,点了必然 400)。

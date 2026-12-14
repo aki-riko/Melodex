@@ -13,7 +13,6 @@ import Button from '../ui/Button';
 import StatusLine from '../ui/StatusLine';
 import EmptyState from '../ui/EmptyState';
 import DetailHeader from '../ui/DetailHeader';
-import { LyricDialog, useSongLyric } from './useSongLyric';
 
 // 歌单歌曲列表(点开某歌单后)。
 // 批量三件套已抽到 hooks/useBulkActions,与 Download 页的远端歌单详情共用同一份实现
@@ -21,7 +20,6 @@ import { LyricDialog, useSongLyric } from './useSongLyric';
 const PlaylistSongs = ({ meta, onBack }) => {
   const { play, isPlaying, isPaused, togglePlay } = usePlayer();
   const { user, offline } = useAuth();
-  const songLyric = useSongLyric();
   const userId = user?.id || 0;
   const taskKey = `user:${userId}:${meta.source}:${meta.id}`;
 
@@ -31,8 +29,6 @@ const PlaylistSongs = ({ meta, onBack }) => {
     { enabled: !!meta }
   );
   useCachedRefresh(state, !!meta);
-
-  const showLyric = songLyric.open;
 
   const songs = state.data?.songs || [];
   // 推荐/平台歌单可能有几百首,同样渐进挂载;队列与批量下载仍用完整 songs。
@@ -146,7 +142,6 @@ const PlaylistSongs = ({ meta, onBack }) => {
                 isPaused={isPaused}
                 onTogglePlayback={togglePlay}
                 onPlay={(s) => play(s, songs)}
-                onShowLyric={showLyric}
               />
             ))}
             {list.hasMore && (
@@ -155,8 +150,6 @@ const PlaylistSongs = ({ meta, onBack }) => {
           </div>
         </>
       )}
-
-      <LyricDialog {...songLyric.viewProps} />
     </div>
   );
 };

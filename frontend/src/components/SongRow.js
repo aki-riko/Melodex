@@ -3,7 +3,6 @@ import {
   Check,
   Download,
   Ellipsis,
-  FileText,
   HardDriveDownload,
   Heart,
   ListPlus,
@@ -223,7 +222,6 @@ const SongRow = ({
   isPaused = false,
   onPlay,
   onTogglePlayback,
-  onShowLyric,
   liveInfo,
   lyricQuery = '',
   onRemove,
@@ -271,6 +269,9 @@ const SongRow = ({
   );
   const rowKey = songIdentityKey(rowSong);
   const downloadedToServer = isDownloaded(rowSong);
+  // 「已存到服务器」= 播放会走 NAS 副本,在线源验活已无参考价值,菜单里不再给这一项。
+  // dlState 是本地一次性下载的状态(存完后上下文未必立刻刷新),两者取或才不会漏。
+  const hasServerSave = downloadedToServer || dlState === 'done';
   const albumTitle = rowSong.album || '—';
   const lyricMatch = rowSong.extra && typeof rowSong.extra === 'object' ? rowSong.extra.lyric_match : '';
   const isActivelyPlaying = isPlaying && !isPaused;
@@ -655,25 +656,19 @@ const SongRow = ({
         </button>
       </div>
 
-      {/* 菜单按「对这首歌做什么」分四组,组内才是同类项:
-          ① 用它(播放 / 加入歌单 / 看歌词)
+      {/* 菜单按「对这首歌做什么」分组,组内才是同类项:
+          ① 用它(播放 / 加入歌单)
           ② 留下它(收藏 / 存到服务器 / 缓存到本机)
-          ③ 检查它(验音质/可播 —— 低频诊断,单独一组)
+          ③ 检查它(验音质/可播 —— 已存到服务器时整组隐藏:播放走 NAS 副本,验活没意义)
           ④ 移除(危险操作,永远最后)
           此前的顺序是「播放/验活 → 存服务器/缓存本机/收藏/加歌单/看词 → 移除」,
           保存类和内容类交错;而「我喜欢」页里「取消收藏」与「取消喜欢」还同时出现
-          (两者都是取消收藏,一个走收藏接口、一个走歌单移除接口),看着就是重复项。 */}
+          (两者都是取消收藏,一个走收藏接口、一个走歌单移除接口),看着就是重复项。
+          「查看歌词」弹窗(只显示 LRC 原文)已整体移除 —— 用户判定为鸡肋;
+          播放页/播放条的滚动歌词是另一套实现,不受影响。 */}
       <MenuPopover anchorRef={menuBtnRef} open={openMenu} onClose={closeMenu} width="w-64">
         <MenuItem icon={Play} label="播放" hint="立即播放这首歌" onClick={runMenuAction(() => onPlay(rowSong))} />
         <MenuItem icon={ListPlus} label="加入歌单" hint="组织到自建歌单" onClick={runMenuAction(handleAddToPlaylist)} disabled={offline} />
-        {onShowLyric && (
-          <MenuItem
-            icon={FileText}
-            label="查看歌词"
-            hint="打开 LRC 文本"
-            onClick={runMenuAction(() => onShowLyric(rowSong))}
-          />
-        )}
         <MenuDivider />
         {/* 「我喜欢」页的移除项本身就是取消收藏,这里不再重复一项。 */}
         {!removeIsFavorite && (
@@ -706,16 +701,21 @@ const SongRow = ({
             danger={cacheState === 'fail'}
           />
         )}
-        <MenuDivider />
-        <MenuItem
-          icon={inspectState === 'ok' ? Check : RotateCw}
-          label={inspectState === 'ok' ? '重新验音质/可播' : inspectState === 'fail' ? '重试验音质/可播' : '验音质/可播'}
-          hint="只检查当前这一首"
-          onClick={runMenuAction(handleInspect)}
-          disabled={offline || inspectState === 'checking'}
-          busy={inspectState === 'checking'}
-          danger={inspectState === 'fail'}
-        />
+        {/* 已存到服务器就没什么可验的:播放走 NAS 副本,在线可用性与用户无关。 */}
+        {!hasServerSave && (
+          <>
+            <MenuDivider />
+            <MenuItem
+              icon={inspectState === 'ok' ? Check : RotateCw}
+              label={inspectState === 'ok' ? '重新验音质/可播' : inspectState === 'fail' ? '重试验音质/可播' : '验音质/可播'}
+              hint="只检查当前这一首"
+              onClick={runMenuAction(handleInspect)}
+              disabled={offline || inspectState === 'checking'}
+              busy={inspectState === 'checking'}
+              danger={inspectState === 'fail'}
+            />
+          </>
+        )}
         {onRemove && (
           <>
             <MenuDivider />
@@ -738,7 +738,7 @@ const SongRow = ({
  *
  * 逐个比而不是浅比,是因为调用处普遍写 `onPlay={(s) => onPlay(s, songs)}` ——
  * 箭头函数每次渲染都是新引用,浅比会让 memo 永远失效、等于没加。
- * 这里刻意**不比较** onPlay/onShowLyric/onRemove 这些回调:它们只在被点击时
+ * 这里刻意**不比较** onPlay/onRemove 这些回调:它们只在被点击时
  * 才调用,而闭包里捕获的 songs 列表与 song 本体是同一份(见各调用处),所以
  * 沿用上一次的引用不会读到陈旧数据。onTogglePlayback 则要比较 —— 它被
  * 键盘 Enter 路径同步调用,且上层确实会因播放态切换而换实现。
