@@ -24,23 +24,35 @@
 export const PENDING_REFETCH_DELAY_MS = 25000;
 export const PENDING_REFETCH_MAX = 12;
 
+// 轮询窗口总长。2026-12-17 用户报「搜索完了并没有自动刷新」,生产日志为证:
+//   10:14:27  前台返回,pending=[kugou qianqian soda fma]
+//   10:14:46  后台补齐完成,55 首写进缓存(仅 19s)
+//   10:14:52  前端补拉了一次(拿到 55 首)—— 但那是**手动重搜**,不是轮询
+//   之后      再无任何 /api/v1/search 请求
+// 轮询窗口只有 12×25s = 300s, 而且 attempts 在"名单变化"时被重置后仍受同一个
+// max 约束 —— 一旦后台补齐比这 5 分钟慢(排队 + 慢源本身要 1~2 分钟),窗口就关了,
+// 缓存早就写好了却没人再去取。改成**到点续期**:只要后端还在报 pending 就一直拉,
+// 由总时长上限兜住,避免页面开着时无限轮询。
+export const PENDING_REFETCH_WINDOW_MS = 20 * 60 * 1000;
+
 /**
  * @param {object} options
  * @param {() => void} options.refetch 触发一次补拉(由调用方去调 react-query 的 refetch)
  * @param {number} [options.delayMs]
- * @param {number} [options.max]
  * @param {(fn: () => void, ms: number) => any} [options.setTimeoutFn] 便于测试注入假计时器
  * @param {(id: any) => void} [options.clearTimeoutFn]
  */
 export const createPendingSourcesPoller = ({
   refetch,
   delayMs = PENDING_REFETCH_DELAY_MS,
-  max = PENDING_REFETCH_MAX,
+  windowMs = PENDING_REFETCH_WINDOW_MS,
   setTimeoutFn = (fn, ms) => window.setTimeout(fn, ms),
   clearTimeoutFn = (id) => window.clearTimeout(id),
+  nowFn = () => Date.now(),
 } = {}) => {
   let timer = null;
   let attempts = 0;
+  let startedAt = 0;
   let identity = '';
   let pendingKey = '';
 
@@ -55,7 +67,9 @@ export const createPendingSourcesPoller = ({
   const arm = () => {
     stop();
     if (!pendingKey) return;
-    if (attempts >= max) return;
+    // 窗口判据是**总时长**, 不是次数 —— 次数上限挡不住"名单一变就重置计数",
+    // 而那正是补齐链路最需要的续命方式(见文件头的窗口事故说明)。
+    if (startedAt > 0 && nowFn() - startedAt >= windowMs) return;
     timer = setTimeoutFn(() => {
       timer = null;
       attempts += 1;
@@ -64,7 +78,6 @@ export const createPendingSourcesPoller = ({
       } finally {
         // ★ 核心:不管 refetch 成功失败都要续上下一轮,
         //   否则一次网络抖动就把整条补齐链路永久掐断。
-        //   次数上限由 attempts >= max 兜住,不会无限重试。
         arm();
       }
     }, delayMs);
@@ -92,15 +105,20 @@ export const createPendingSourcesPoller = ({
       if (!pendingKey) {
         // 补完了(或这一轮压根没有慢源):收工并清零,下一次搜索从头计数。
         attempts = 0;
+        startedAt = 0;
         stop();
         return;
       }
       if (identityChanged) {
-        // 换了搜索(含同一个词重搜)= 一批新的慢源, 次数必须清零。
+        // 换了搜索(含同一个词重搜)= 一批新的慢源, 计数与窗口都必须清零。
         attempts = 0;
+        startedAt = nowFn();
       } else if (pendingChanged) {
         // 名单变了说明后台有了进展(某些源回来了), 重新给满次数。
+        // 窗口**不重置** —— 它是这一批慢源的总预算,重置等于允许无限拖下去。
         attempts = 0;
+      } else if (!startedAt) {
+        startedAt = nowFn();
       }
       arm();
     },
