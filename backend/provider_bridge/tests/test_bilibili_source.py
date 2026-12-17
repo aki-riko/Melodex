@@ -199,6 +199,97 @@ class BilibiliPureFunctionTests(unittest.TestCase):
         self.assertEqual(bilibili_source._pick_audio(None), {})
         self.assertEqual(bilibili_source._pick_audio({"audio": [{"bandwidth": 1}]}), {})
 
+    def test_pick_audio_prefers_flac_over_higher_bandwidth_lossy(self):
+        """★ 无损档优先于有损档 —— 这是"登录后音质有没有变"的全部所在。
+
+        实测(2026-12-17, Hi-Res 投稿 BV1BZbSzZEGT): 登录态 flac 声明 3154kbps、
+        匿名恒空; 有损档两侧都是 184kbps。所以挑档必须按**档位优先级**,
+        漏掉 flac 就等于"登录了音质没变"。
+        """
+        picked = bilibili_source._pick_audio({
+            "flac": {"audio": {"baseUrl": "https://cdn.invalid/lossless.m4a", "bandwidth": 3154000}},
+            "audio": [
+                {"baseUrl": "https://cdn.invalid/low.m4s", "bandwidth": 38231},
+                {"baseUrl": "https://cdn.invalid/high.m4s", "bandwidth": 184000},
+            ],
+        })
+        self.assertEqual(picked["tier"], "flac")
+        self.assertEqual(picked["url"], "https://cdn.invalid/lossless.m4a")
+        self.assertEqual(picked["bandwidth"], 3154000)
+
+    def test_pick_audio_falls_back_when_flac_absent(self):
+        """匿名时 flac 恒空 —— 必须退回有损档而不是返回空。"""
+        picked = bilibili_source._pick_audio({
+            "flac": None,
+            "dolby": {"type": 0, "audio": None},
+            "audio": [{"baseUrl": "https://cdn.invalid/high.m4s", "bandwidth": 184000}],
+        })
+        self.assertEqual(picked["tier"], "audio")
+        self.assertEqual(picked["url"], "https://cdn.invalid/high.m4s")
+
+    def test_pick_audio_accepts_list_shaped_nodes(self):
+        """flac/dolby 的 audio 既可能是对象也可能是数组, 两种都要认。"""
+        picked = bilibili_source._pick_audio({
+            "flac": {"audio": [
+                {"baseUrl": "https://cdn.invalid/a.m4a", "bandwidth": 1000},
+                {"baseUrl": "https://cdn.invalid/b.m4a", "bandwidth": 2000},
+            ]},
+        })
+        self.assertEqual(picked["tier"], "flac")
+        self.assertEqual(picked["url"], "https://cdn.invalid/b.m4a")
+
+    def test_pick_audio_prefers_dolby_over_lossy(self):
+        picked = bilibili_source._pick_audio({
+            "flac": None,
+            "dolby": {"audio": {"baseUrl": "https://cdn.invalid/dolby.m4a", "bandwidth": 320000}},
+            "audio": [{"baseUrl": "https://cdn.invalid/high.m4s", "bandwidth": 184000}],
+        })
+        self.assertEqual(picked["tier"], "dolby")
+
+
+class BilibiliLosslessTierTests(unittest.TestCase):
+    """has_lossless 必须按**档位**判, 不能按扩展名。
+
+    实测(2026-12-17): flac 档的容器是 m4a(ffprobe format_name=mov,mp4,m4a...
+    codec=flac/96kHz/24bit)。按扩展名判会把它当成有损 —— 而这个标记决定
+    "服务器副本是否值得被在线无损替换"(stream_quality.go), 漏标会让早年的
+    128k 副本永久压过后来能取到的无损。
+    """
+
+    @staticmethod
+    def _item():
+        return {"bvid": "BV1t", "title": "歌", "author": "a", "pic": "", "duration": "3:00"}
+
+    def test_flac_tier_marks_lossless_despite_m4a_extension(self):
+        payload = bilibili_source.build_payload(
+            self._item(),
+            {"url": "https://cdn.invalid/x.m4a", "ext": "m4a", "tier": "flac",
+             "duration": 180, "bitrate": 3154, "cid": 1},
+            0,
+        )
+        self.assertEqual(payload["extra"]["has_lossless"], "1")
+        # 扩展名如实报容器格式, 不假装 flac。
+        self.assertEqual(payload["ext"], "m4a")
+
+    def test_lossy_tier_not_marked(self):
+        payload = bilibili_source.build_payload(
+            self._item(),
+            {"url": "https://cdn.invalid/x.m4s", "ext": "m4a", "tier": "audio",
+             "duration": 180, "bitrate": 184, "cid": 1},
+            0,
+        )
+        self.assertNotIn("has_lossless", payload["extra"])
+
+    def test_dolby_tier_not_marked_lossless(self):
+        """杜比是有损编码, 不算无损。"""
+        payload = bilibili_source.build_payload(
+            self._item(),
+            {"url": "https://cdn.invalid/x.m4a", "ext": "m4a", "tier": "dolby",
+             "duration": 180, "bitrate": 320, "cid": 1},
+            0,
+        )
+        self.assertNotIn("has_lossless", payload["extra"])
+
 
 class BilibiliSearchTests(unittest.TestCase):
     @staticmethod

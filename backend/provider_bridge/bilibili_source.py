@@ -224,19 +224,33 @@ def _cover_url(raw: Any) -> str:
     return cover
 
 
-def _pick_audio(dash: Any) -> dict[str, Any]:
-    """从 dash 里选最高码率的音频档。
+# 音频档的优先级: 无损优先, 其次杜比, 最后有损。
+#
+# ★ 实测(2026-12-17, 同一首歌 BV1BZbSzZEGT/Hi-Res 投稿, 匿名 vs 生产登录态):
+#   - `dash.audio[]` 的码率**两侧完全相同**(38/84/169 与 65/82/184 kbps),
+#     字节级 ffprobe 也一致(aac/48kHz) —— 登录**不提升**有损档;
+#   - `dash.flac` **只有登录态才有**, 且是真无损:
+#     匿名 `flac: absent`, 登录态 codec=flac / 96000Hz / 24bit / 声明 3154kbps。
+#   所以"登录后能不能拿到更高码率"的答案是: 只在无损档上, 有损档一律不变。
+AUDIO_TIER_ORDER = ("flac", "dolby", "audio")
 
-    只看 `audio`(flac/dolby 匿名恒空); 取不到返回 {}。
+# 哪些档位算无损。实测只有 flac 档给真无损(96kHz/24bit);
+# dolby 是杜比有损编码, 不算。
+LOSSLESS_TIERS = frozenset({"flac"})
+
+
+def _audio_node_url(node: Any) -> tuple[str, int]:
+    """从 flac/dolby/audio 节点里取出直链与码率。
+
+    这些节点的 `audio` 既可能是单个对象, 也可能是数组(实测 flac 是对象);
+    两种都要认, 取不到返回 ("", 0)。
     """
-    if not isinstance(dash, dict):
-        return {}
-    candidates = dash.get("audio")
-    if not isinstance(candidates, list):
-        return {}
-    best: dict[str, Any] = {}
-    best_bandwidth = 0
-    for item in candidates:
+    if not isinstance(node, dict):
+        return "", 0
+    audio = node.get("audio")
+    items = audio if isinstance(audio, list) else [audio]
+    best_url, best_bandwidth = "", 0
+    for item in items:
         if not isinstance(item, dict):
             continue
         url = strict_string(item.get("baseUrl")) or strict_string(item.get("base_url"))
@@ -244,9 +258,62 @@ def _pick_audio(dash: Any) -> dict[str, Any]:
             continue
         bandwidth = strict_integer(item.get("bandwidth"))
         if bandwidth >= best_bandwidth:
-            best_bandwidth = bandwidth
-            best = {"url": url, "bandwidth": bandwidth}
-    return best
+            best_url, best_bandwidth = url, bandwidth
+    return best_url, best_bandwidth
+
+
+def _pick_audio(dash: Any) -> dict[str, Any]:
+    """从 dash 里选**音质最高**的音频档: 无损 > 杜比 > 有损。
+
+    ★ 不能只按带宽比大小: 实测登录态 flac 声明 3154kbps 而 audio 档只有 184kbps,
+    按带宽比确实能选中它 —— 但**匿名时 flac 恒空**, 若实现里漏掉这一档就会
+    静默退回有损, 用户看到的就是"登录了音质没变"。所以按档位优先级显式挑。
+
+    返回 {url, bandwidth, tier, ext}; 一个都取不到返回 {}。
+    """
+    if not isinstance(dash, dict):
+        return {}
+    for tier in AUDIO_TIER_ORDER:
+        node = dash.get(tier)
+        if tier == "audio":
+            # audio 是数组, 走独立分支取最高带宽档。
+            candidates = node if isinstance(node, list) else []
+            best_url, best_bandwidth = "", 0
+            for item in candidates:
+                if not isinstance(item, dict):
+                    continue
+                url = strict_string(item.get("baseUrl")) or strict_string(item.get("base_url"))
+                if not url:
+                    continue
+                bandwidth = strict_integer(item.get("bandwidth"))
+                if bandwidth >= best_bandwidth:
+                    best_url, best_bandwidth = url, bandwidth
+            if best_url:
+                return {
+                    "url": best_url,
+                    "bandwidth": best_bandwidth,
+                    "tier": tier,
+                    "ext": "m4a" if tier == "audio" else _extension_for_tier(tier),
+                }
+            continue
+        url, bandwidth = _audio_node_url(node)
+        if url:
+            return {
+                "url": url,
+                "bandwidth": bandwidth,
+                "tier": tier,
+                "ext": _extension_for_tier(tier),
+            }
+    return {}
+
+
+def _extension_for_tier(tier: str) -> str:
+    """各音频档对应的容器扩展名。
+
+    flac 档实测容器是 mp4/m4a(ffprobe format_name=mov,mp4,m4a... codec=flac),
+    所以扩展名仍报 m4a —— 报 flac 会让下载文件名与真实容器不符。
+    """
+    return "m4a"
 
 
 def _episode_name(root_title: str, part: str) -> str:
@@ -377,8 +444,11 @@ def resolve_episodes(
             "part": part,
             "url": audio["url"],
             "duration": duration_ms // 1000 if duration_ms > 0 else 0,
-            "ext": AUDIO_EXTENSION,
+            "ext": audio.get("ext") or AUDIO_EXTENSION,
             "bitrate": audio["bandwidth"] // 1000,
+            # 档位随音频一起带出来: 无损标记要靠它判(见 build_payload 的说明) ——
+            # flac 档的**容器**是 m4a, 光看扩展名会把它判成有损。
+            "tier": audio.get("tier") or "",
             "root_title": root_title,
         })
     return episodes
@@ -440,7 +510,12 @@ def build_payload(
         "provider_lookup": " ".join(part for part in (name, artist) if part),
     }
     ext = strict_string(resolution.get("ext")) or AUDIO_EXTENSION
-    if ext in {"flac", "wav", "alac", "ape", "wv", "tta", "dsf", "dff"}:
+    tier = strict_string(resolution.get("tier"))
+    # ★ 无损判定必须看**档位**而不是扩展名: flac 档的容器实测是 m4a
+    #   (ffprobe format_name=mov,mp4,m4a... codec=flac), 按扩展名判会漏标。
+    #   这个标记决定"副本音质是否值得被在线无损替换"(stream_quality.go), 漏标
+    #   会让早年的 128k 副本永久压过后来能取到的无损。
+    if tier in LOSSLESS_TIERS or ext in {"flac", "wav", "alac", "ape", "wv", "tta", "dsf", "dff"}:
         extra["has_lossless"] = "1"
     return {
         "id": song_id,
