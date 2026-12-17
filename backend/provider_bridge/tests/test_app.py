@@ -114,6 +114,69 @@ class ProviderBridgeTests(unittest.TestCase):
         self.assertEqual(song["extra"]["play_auth"], "soda-auth")
 
 
+class BilibiliDisplayNameTests(unittest.TestCase):
+    """Bilibili 歌名剥掉导出残留(只对 bilibili 源生效)。
+
+    实测形态(2026-12-17 生产截图):
+      《起蜂了》迪仔三角洲-studio_video_1797265164081-纯享版
+      《蜂与你》纯享版-studio_video_1793156438498.mp4
+    """
+
+    @staticmethod
+    def _song(name):
+        return {
+            "identifier": "123",
+            "song_name": name,
+            "singers": "UP主",
+            "album": "BV1xx",
+            "duration_s": 100,
+            "ext": "m4a",
+            "download_url": "https://example.invalid/a.m4a",
+            "raw_data": {},
+        }
+
+    def test_trailing_studio_segment_removed(self):
+        song = song_to_payload(self._song(
+            "《起蜂了》迪仔三角洲-studio_video_1797265164081-纯享版"), "bilibili", 0)
+        self.assertEqual(song["name"], "《起蜂了》迪仔三角洲纯享版")
+
+    def test_trailing_mp4_removed(self):
+        song = song_to_payload(self._song(
+            "《蜂与你》纯享版-studio_video_1793156438498.mp4"), "bilibili", 0)
+        self.assertEqual(song["name"], "《蜂与你》纯享版")
+
+    def test_studio_before_mp4(self):
+        """分隔符在前的形态: studio_video 段连同前面的 - 一起剥掉。"""
+        song = song_to_payload(self._song(
+            "《蜂与你》纯享版-studio_video_1793156438498.mp4"), "bilibili", 0)
+        self.assertEqual(song["name"], "《蜂与你》纯享版")
+
+    def test_studio_segment_midname(self):
+        song = song_to_payload(self._song(
+            "《起蜂了》迪仔三角洲-studio_video_1797265164081-纯享版"), "bilibili", 0)
+        self.assertEqual(song["name"], "《起蜂了》迪仔三角洲纯享版")
+
+    def test_case_insensitive_mp4(self):
+        song = song_to_payload(self._song("某歌-studio_video_1.MP4"), "bilibili", 0)
+        self.assertEqual(song["name"], "某歌")
+
+    def test_other_sources_untouched(self):
+        """同一首歌名走 qq/netease 必须原样保留(含 .mp4 与 studio 段)。"""
+        raw_name = "某歌-studio_video_123.mp4"
+        for source in ("qq", "netease", "kugou"):
+            song = song_to_payload(self._song(raw_name), source, 0)
+            self.assertEqual(song["name"], raw_name, source)
+
+    def test_clean_name_untouched(self):
+        song = song_to_payload(self._song("起蜂了"), "bilibili", 0)
+        self.assertEqual(song["name"], "起蜂了")
+
+    def test_degenerate_name_kept(self):
+        """剥完为空时保留原名, 不得给出空名。"""
+        song = song_to_payload(self._song("-studio_video_123"), "bilibili", 0)
+        self.assertEqual(song["name"], "-studio_video_123")
+
+
 class KugouOriginalSongTests(unittest.TestCase):
     """酷狗 isoriginal → extra["is_original"](只对 kugou 源生效)。
 

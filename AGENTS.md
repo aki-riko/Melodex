@@ -1831,6 +1831,26 @@ chunked;现在 `[stream-range] probe failed` 会记录失败原因(status/conten
 >   (`TimeoutIdleSec=0`)+ `daemon-reload` 立即生效,无需卸载/重启;
 >   `systemctl show mnt-nas-data.automount -p TimeoutIdleUSec` 应为 `infinity`。
 >   重启后由 fstab 生成的 automount 单元本身已不带超时。
+>   **★ 复发与真正根治(2026-12-17)**:12-14 的根治只做了一半 —— drop-in 只写在
+>   `/run/systemd/system/`(重启即丢),且 `systemctl show` 的
+>   `TimeoutIdleUSec=infinity` **只是 systemd 单元属性,不等于内核参数**:
+>   正在运行的 autofs 实例不会因属性变化或 `daemon-reload` 换参数。
+>   12-15 凌晨宿主又发生一次 autofs 卸载重挂,容器句柄再次 Stale,
+>   直到 12-17 用户报「存到服务器失败」才被发现(中间两天所有下载静默失败)。
+>   **正确判据是 `findmnt` 里 autofs 那行的内核参数**:
+>   `findmnt /mnt/nas/data -o TARGET,FSTYPE,OPTIONS` 应为 `timeout=0`;
+>   `timeout=600` 就是没根治(本次复发时实测正是 600)。
+>   **修复步骤(已执行)**:
+>   ① drop-in 落永久路径 `/etc/systemd/system/mnt-nas-data.automount.d/50-no-idle.conf`
+>   (`[Automount]\nTimeoutIdleSec=0`)+ `systemctl daemon-reload`;
+>   ② ★ 必须把**两个单元都卸掉**再重新拉起 autofs ——
+>   `umount /mnt/nas/data && systemctl restart mnt-nas-data.mount`
+>   **不会**重建 autofs 实例(实测 restart mount 后 fd 与 timeout 原样不动),
+>   要 `umount` NFS 与 autofs 两行后 `systemctl start mnt-nas-data.automount`,
+>   新生成的 autofs 才带 `timeout=0`(实测 fd 变化即新实例);
+>   ③ 随后 `docker restart melodex` 重建容器 bind mount。
+>   **边界**:`timeout=0` 防的是"空闲卸载";NAS 端(192.168.1.99)重启或长时间断网
+>   仍可能 Stale,那只能靠 ③ 恢复,任何挂载配置防不住。
 > 下面仍保留 99 时代的历史记录,按需参考,不要照抄路径。
 
 - 代码在 NAS **`/mnt/user/appdata/melodex-src`**（2026-11-23 核实；旧文档写的 `/mnt/cache/appdata/...`

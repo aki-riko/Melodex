@@ -6,6 +6,7 @@ from .collection_common import strict_string, strict_integer
 
 import json
 import logging
+import re
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -77,6 +78,32 @@ def load_client_class(source: str):
     return getattr(sources, SOURCE_CLASSES[source])
 
 
+def bilibili_display_name(name: str) -> str:
+    """去掉 Bilibili 歌名里的导出残留尾巴。
+
+    快照源(bilibili.py)用视频页标题 + 分P 名拼 song_name, 而大量 UP 主的
+    投稿分P 名就是导出文件的原始名, 实测形态(2026-12-17 生产截图):
+      《起蜂了》迪仔三角洲-studio_video_1797265164081-纯享版
+      《蜂与你》纯享版-studio_video_1793156438498.mp4
+    即 `-studio_video_<毫秒时间戳>` 段与结尾的 `.mp4` 扩展名对听歌毫无信息量。
+
+    只剥这两样, 其余内容(括号修饰、分隔符)一律不动:
+    - 去掉结尾 `.mp4`(大小写不敏感);
+    - 去掉 `-studio_video_<数字>` 段;
+    - 剥完只剩空白或为空时**保留原名**(宁可展示丑名, 不可展示空名)。
+
+    ★ `-studio_video_` 前段(不含尾随分隔符)也剥: 实测形态
+    `《蜂与你》纯享版-studio_video_1793156438498.mp4` 里分隔符在**前面**;
+    两种位置都覆盖才符合"别把 studio_video 后面的内容展示出来"。
+    """
+    if not name:
+        return name
+    stripped = re.sub(r"(?i)\.mp4$", "", name.strip())
+    stripped = re.sub(r"-?studio_video_\d+-?", "", stripped)
+    stripped = stripped.strip(" -")
+    return stripped if stripped else name
+
+
 def song_to_payload(song: Any, source: str, rank: int) -> dict[str, Any]:
     raw = song.todict() if hasattr(song, "todict") else dict(song)
     status = raw.get("download_url_status") or {}
@@ -109,9 +136,12 @@ def song_to_payload(song: Any, source: str, rank: int) -> dict[str, Any]:
         if isinstance(kugou_search, dict):
             if strict_integer(kugou_search.get("isoriginal")) == KUGOU_IS_ORIGINAL:
                 extra["is_original"] = "1"
+    name = strict_string(raw.get("song_name"))
+    if source == "bilibili":
+        name = bilibili_display_name(name)
     return {
         "id": strict_string(raw.get("identifier")),
-        "name": strict_string(raw.get("song_name")),
+        "name": name,
         "artist": strict_string(raw.get("singers")),
         "album": strict_string(raw.get("album")),
         "album_id": "",
