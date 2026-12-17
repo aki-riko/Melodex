@@ -11,9 +11,12 @@ FROM ${IMAGE_PREFIX}/python:3.12-slim
 # 安装系统与 Python 依赖的构建阶段必须显式使用 root；运行阶段仍会在末尾降权。
 USER root
 
+# glibc 默认按核数开最多 8×核数个 malloc arena, 各 arena 各自持有堆,
+# 多线程(sidecar 各源线程池)下碎片让常驻内存只涨不降。限制为 2 个。
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    MALLOC_ARENA_MAX=2
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
