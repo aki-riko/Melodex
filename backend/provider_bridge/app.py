@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from provider_bridge import (
+    bilibili_source,
     fma_source,
     internetarchive_source,
     kugou_lyric,
@@ -453,6 +454,12 @@ def _search_impl(
         if refreshed.get("cookie"):
             result["refreshed_cookie"] = refreshed["cookie"]
         return result
+    # Bilibili 走 Melodex 自有实现(见 bilibili_source.py 文件头): 快照对**每个分P**
+    # 串行打 view + playurl + 一次探活, 20 条结果远超扇出预算 —— 实测用户只勾 bilibili
+    # 时前台恒返回 0 首, "放一会儿"再搜才命中后台补齐写好的缓存(2026-12-17 用户报的正是这个)。
+    # 原生实现搜索 1 次 + 每首取址 1 次并发, 实测 6 首 1.4s 全部可播。
+    if source == "bilibili" and client_factory is None:
+        return {"songs": bilibili_source.search(keyword, limit, cookie=cookie)}
     # 酷我走 Melodex 自有实现(见 kuwo_source 模块说明):快照对每首歌跑 22 档音质阶梯
     # + 逐档探活(实测 limit=20 要 83.7s), 而且把付费曲的 11 秒试听片段判定为"可播"。
     # 原生实现每首只打 1 次取址请求(实测 ~0.6s), 并按 fpay/PAY 掩码 + 时长比对
