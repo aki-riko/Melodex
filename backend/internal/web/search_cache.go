@@ -34,7 +34,10 @@ const searchCacheBackgroundRefreshRows = 20
 // 会继续带着指错歌的原唱徽章, 用户重搜同一个词也看不到修复, 会以为没部署成功。
 // rank-v10: 汽水封面 URL 补上字节 CDN 的 ~c5_500x500.webp 后缀(裸路径上游回 400)。
 // 形状没变, 但旧行会在 24h 内继续返回取不到图的封面, 看起来像封面修复没生效。
-const searchRankingCacheVersion = "rank-v10"
+// rank-v11: bilibili 歌名剥掉 -studio_video_<数字> 段与结尾 .mp4(2026-12-17,
+// provider 侧 song_to_payload)。形状没变, 但旧行会在 24h 内继续返回带导出残留的
+// 旧歌名, 看起来像歌名修复没部署成功 —— 与 v9/v10 同一类, bump 使旧行整体失配。
+const searchRankingCacheVersion = "rank-v11"
 
 // native-v4: 网易接上了原生歌词片段检索(netease_source.py, type=1006), 歌词搜索结果
 // 的形状/来源都变了; 同理不 bump 的话旧行会在 24h 内继续返回"只有 QQ 命中 + 其余源歌名
