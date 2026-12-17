@@ -22,6 +22,22 @@ netease 走网易自己的二维码协议; qq 走 ptlogin2 扫码 + QQ 互联强
 注意这是**协议层替换**, 不是"加个参数": 请求体从明文 form 变成
 `params=<AES-ECB(hex)>`, 路径从 /api/ 变 /eapi/, 且必须带设备 cookie。
 
+## bilibili: 官方 passport 二维码协议(2026-12-17)
+
+bilibili 的扫码走 passport 那套(与网页端登录同一协议), 实测匿名可用:
+  GET /x/passport-login/web/qrcode/generate  -> {code:0, data:{qrcode_key, url}}
+  GET /x/passport-login/web/qrcode/poll?qrcode_key=<key>
+      -> {code:0, data:{code:<内层状态>, message, url}}
+内层 code 语义与网易类似但**编号完全不同**(86101=未扫码), 所以不能复用
+QR_PHASE_BY_CODE —— 见 bilibili_login.BILIQR_PHASE_BY_CODE。
+
+二维码本身 bilibili **不给图片**, 只给一个 `url`; 前端 Settings 的
+`session.image_url ? <img> : <QRCodeCanvas value={session.url}>` 分支正好兜住
+(与 netease 同形), 所以前端不用改。
+
+登录成功时 bilibili 把凭据放在 **Set-Cookie 响应头**(SESSDATA/bili_jct/DedeUserID),
+而不是 body —— 与网易(放在 body.cookie)不同, 必须从响应头收。
+
 ## 8821 这类风控码必须能识别
 
 `{800,801,802,803}` 之外, 网易还会返回 8821(需要行为验证/风控)、8830 等。
@@ -39,7 +55,7 @@ from urllib.parse import urlencode
 
 import requests
 
-from provider_bridge import qq_login
+from provider_bridge import bilibili_login, qq_login
 from provider_bridge.collection_common import at, integer, string
 from provider_bridge.platform_http import USER_AGENT
 
@@ -131,6 +147,8 @@ def create(payload: dict[str, Any], *, session=None) -> dict[str, Any]:
     source = string(payload.get("source")).lower()
     if source == "qq":
         return qq_login.create(session=session)
+    if source == "bilibili":
+        return bilibili_login.create(session=session)
     if source != "netease":
         raise ValueError("unsupported QR login source")
     # eapi 加密通道 + 客户端二维码类型(见模块注释: 网页版明文通道是 8821 的来源)。
@@ -150,6 +168,8 @@ def check(payload: dict[str, Any], *, session=None) -> dict[str, Any]:
     key = string(payload.get("key"))
     if source == "qq":
         return qq_login.check(key, session=session)
+    if source == "bilibili":
+        return bilibili_login.check(key, session=session)
     if source != "netease":
         raise ValueError("unsupported QR login source")
     if not key:

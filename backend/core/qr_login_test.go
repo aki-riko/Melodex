@@ -32,7 +32,7 @@ func TestQRLoginUsesProviderBridgeForEverySource(t *testing.T) {
 	defer server.Close()
 	t.Setenv(providerBridgeURLEnv, server.URL)
 
-	for _, source := range []string{"netease", "qq"} {
+	for _, source := range []string{"netease", "qq", "bilibili"} {
 		create := GetQRLoginCreateFunc(source)
 		if create == nil {
 			t.Fatalf("%s QR create func should be registered", source)
@@ -44,19 +44,20 @@ func TestQRLoginUsesProviderBridgeForEverySource(t *testing.T) {
 			t.Fatalf("%s QR check func should be registered", source)
 		}
 	}
-	if len(paths) != 2 {
-		t.Fatalf("provider bridge calls = %d, want 2", len(paths))
+	if len(paths) != 3 {
+		t.Fatalf("provider bridge calls = %d, want 3", len(paths))
 	}
 	for index, path := range paths {
 		if path != "/v1/qr/create" {
 			t.Fatalf("call %d path = %q, want /v1/qr/create", index, path)
 		}
 	}
-	if got := bodies[1]["source"]; got != "qq" {
-		t.Fatalf("qq QR create source = %v, want qq", got)
-	}
-	if got := bodies[0]["source"]; got != "netease" {
-		t.Fatalf("netease QR create source = %v, want netease", got)
+	// 每个源都必须把自己的 source 透传给 bridge —— 传错会让 sidecar 走进别的分支。
+	wantSources := []string{"netease", "qq", "bilibili"}
+	for index, want := range wantSources {
+		if got := bodies[index]["source"]; got != want {
+			t.Fatalf("QR create source %d = %v, want %s", index, got, want)
+		}
 	}
 
 	// 没有扫码实现的源(如酷狗)必须继续返回 nil, 否则界面会显示一个点了没用的按钮。
@@ -65,7 +66,10 @@ func TestQRLoginUsesProviderBridgeForEverySource(t *testing.T) {
 	}
 
 	names := GetQRLoginSourceNames()
-	if len(names) != 2 || !slices.Contains(names, "netease") || !slices.Contains(names, "qq") {
-		t.Fatalf("QR sources = %v, want [netease qq]", names)
+	if !slices.Contains(names, "netease") || !slices.Contains(names, "qq") || !slices.Contains(names, "bilibili") {
+		t.Fatalf("QR sources = %v, want to contain [netease qq bilibili]", names)
+	}
+	if len(names) != len(wantSources) {
+		t.Fatalf("QR sources = %v, want exactly %d entries", names, len(wantSources))
 	}
 }

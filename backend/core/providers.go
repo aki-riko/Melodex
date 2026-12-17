@@ -227,9 +227,10 @@ func GetQRLoginCheckFunc(source string) QRLoginCheckFunc {
 }
 
 // QR 扫码登录的源。netease 用网易自己的 unikey 轮询; qq 用 ptlogin2 扫码 + QQ 互联强凭证
-// (provider_bridge/qq_login.py)。QQ 的扫码在 2026-08 的来源脱钩重构里丢过一次, 别再从
-// 名单里摘掉 —— 摘掉时界面上的"扫码"按钮会直接消失。
-var qrLoginSourceNames = []string{"netease", "qq"}
+// (provider_bridge/qq_login.py); bilibili 用 passport 二维码协议
+// (provider_bridge/bilibili_login.py)。QQ 的扫码在 2026-08 的来源脱钩重构里丢过一次,
+// 别再从名单里摘掉 —— 摘掉时界面上的"扫码"按钮会直接消失。
+var qrLoginSourceNames = []string{"netease", "qq", "bilibili"}
 
 func qrLoginSourceSupported(source string) bool {
 	return slices.Contains(qrLoginSourceNames, strings.TrimSpace(source))

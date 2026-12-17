@@ -332,7 +332,7 @@ def _episode_name(root_title: str, part: str) -> str:
     return f"{root}-{episode}"
 
 
-def _response_code(payload: dict[str, Any]) -> int:
+def response_code(payload: dict[str, Any]) -> int:
     """读响应的 `code`, **保留负号**。
 
     ★ 不能用 strict_integer: 它是 `max(0, int(value or 0))`, 会把 `-1200`
@@ -362,7 +362,7 @@ def _search_items(client: PlatformHTTP, keyword: str, limit: int) -> list[dict[s
     payload = client.get(f"{SEARCH_URL}?{urlencode(params)}", headers=BILIBILI_HEADERS)
     if not isinstance(payload, dict):
         raise ValueError("bilibili search response is not an object")
-    code = _response_code(payload)
+    code = response_code(payload)
     if code != 0:
         # 明确抛错而不是静默空: 空列表会被上层读成"这个关键词没货",
         # 播放链路上又变成 "provider returned no matching songs", 真实原因丢失。
