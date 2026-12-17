@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/aki-riko/Melodex/backend/internal/provider/model"
@@ -10,6 +11,11 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// bilibiliStudioSuffixPattern 匹配 bilibili 歌名里的导出残留
+// (`-studio_video_<数字>` 段、结尾 `.mp4`, 分隔符在前在后都覆盖)。
+// 规则必须与 provider 侧 app.py 的 bilibili_display_name 保持一致。
+var bilibiliStudioSuffixPattern = regexp.MustCompile(`(?i)\.mp4$|-?studio_video_\d+-?`)
 
 func loadCollectionSongs(collection *Collection) ([]model.Track, error) {
 	if collection == nil {
@@ -277,7 +283,7 @@ func importedCollectionSongsJSON(collection *Collection) ([]gin.H, error) {
 func remoteCollectionSongJSON(collectionID uint, track model.Track) gin.H {
 	return gin.H{
 		"collection_id": collectionID, "id": track.ID, "source": track.Source,
-		"extra": track.Extra, "name": track.Name, "artist": track.Artist,
+		"extra": track.Extra, "name": displaySongName(track.Source, track.Name), "artist": track.Artist,
 		"album": track.Album, "album_id": track.AlbumID, "cover": track.Cover,
 		"duration": track.Duration, "link": track.Link,
 	}
@@ -287,9 +293,29 @@ func savedCollectionSongJSON(row SavedSong, extra map[string]string) gin.H {
 	return gin.H{
 		"db_id": row.ID, "collection_id": row.CollectionID,
 		"id": row.SongID, "source": row.Source,
-		"extra": decodeSongExtraObject(row.Extra), "name": row.Name, "artist": row.Artist,
+		"extra": decodeSongExtraObject(row.Extra),
+		"name": displaySongName(row.Source, row.Name), "artist": row.Artist,
 		"album": extraMapAlbum(extra), "album_id": extraMapAlbumID(extra),
 		"cover": row.Cover, "duration": row.Duration,
 		"link": extraMapValue(extra, "link"), "added_at": row.AddedAt,
 	}
+}
+
+// displaySongName 按源做"展示用"歌名清洗 —— **全后端唯一的歌名展示出口**。
+// 任何把歌曲名返回给前端的响应都必须经过它(搜索由 provider 侧先行清洗, 这里
+// 是第二道, 覆盖所有存量数据路径)。
+//
+// bilibili: 快照源用视频标题+分P名拼歌名, 大量投稿的分P名就是导出文件名,
+// 实测形态(2026-12-17 生产): `《蜂与你》纯享版-studio_video_1793156438498.mp4`。
+// 规则与 provider 侧 app.py 的 bilibili_display_name 保持一致。
+func displaySongName(source, name string) string {
+	if source != "bilibili" || name == "" {
+		return name
+	}
+	stripped := bilibiliStudioSuffixPattern.ReplaceAllString(name, "")
+	stripped = strings.TrimSpace(strings.Trim(stripped, " -"))
+	if stripped == "" {
+		return name
+	}
+	return stripped
 }

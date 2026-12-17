@@ -128,7 +128,7 @@ func playHistoryToSongs(rows []playHistoryRow) []gin.H {
 		resp = append(resp, gin.H{
 			"id":        r.SongID,
 			"source":    r.Source,
-			"name":      r.Name,
+			"name":      displaySongName(r.Source, r.Name),
 			"artist":    r.Artist,
 			"album":     extraMapAlbum(extraMap),
 			"album_id":  extraMapAlbumID(extraMap),

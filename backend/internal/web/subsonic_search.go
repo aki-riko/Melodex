@@ -381,7 +381,7 @@ func songToSubsonicChild(song model.Track) subsonicChild {
 	child := subsonicChild{
 		ID:          id,
 		IsDir:       false,
-		Title:       song.Name,
+		Title:       displaySongName(song.Source, song.Name),
 		Album:       song.Album,
 		Artist:      song.Artist,
 		Duration:    duration,
