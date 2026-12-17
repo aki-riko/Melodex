@@ -129,7 +129,7 @@ func existingDownloadStatusForUser(userID uint, admin bool, downloadDir string) 
 		items = append(items, downloadStatusItem{
 			Source:       recordSource,
 			SongID:       recordSongID,
-			Name:         strings.TrimSpace(record.Name),
+			Name:         displaySongName(recordSource, strings.TrimSpace(record.Name)),
 			Artist:       strings.TrimSpace(record.Artist),
 			RelPath:      rel,
 			Ext:          ext,
