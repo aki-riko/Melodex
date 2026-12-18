@@ -193,7 +193,7 @@ assert.match(
 // ---------- ③ Combobox 真的渲染并接线 ----------
 
 const searchPaneStart = downloadSrc.indexOf('const SearchPane = ({');
-const searchPaneEnd = downloadSrc.indexOf('// ===== 歌词弹窗', searchPaneStart);
+const searchPaneEnd = downloadSrc.indexOf('// ===== 页面 =====', searchPaneStart);
 assert.ok(searchPaneStart > 0 && searchPaneEnd > searchPaneStart, '找不到 SearchPane 组件体');
 const searchPaneBody = downloadSrc.slice(searchPaneStart, searchPaneEnd);
 
