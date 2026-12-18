@@ -294,7 +294,7 @@ func savedCollectionSongJSON(row SavedSong, extra map[string]string) gin.H {
 		"db_id": row.ID, "collection_id": row.CollectionID,
 		"id": row.SongID, "source": row.Source,
 		"extra": decodeSongExtraObject(row.Extra),
-		"name": displaySongName(row.Source, row.Name), "artist": row.Artist,
+		"name":  displaySongName(row.Source, row.Name), "artist": row.Artist,
 		"album": extraMapAlbum(extra), "album_id": extraMapAlbumID(extra),
 		"cover": row.Cover, "duration": row.Duration,
 		"link": extraMapValue(extra, "link"), "added_at": row.AddedAt,

@@ -202,9 +202,10 @@ func TestConcurrentKeywordSearchStillWaitsWithinSoftDeadline(t *testing.T) {
 //
 // 2026-12 用户报「需要一个查找歌单的功能」: 后端 type=playlist 一直可用, 但前端从未调用。
 // 前端接线之前, 后端这一条链路本身必须被证明是通的 ——
-//   · type=playlist 走 /v1/collections 的 search_playlist 动作(不是 /v1/search);
-//   · 返回的每张歌单都会被回填请求源(卡片/封面/详情都靠它);
-//   · 歌曲列表保持为空(这是歌单搜索, 不该混入歌曲)。
+//
+//	· type=playlist 走 /v1/collections 的 search_playlist 动作(不是 /v1/search);
+//	· 返回的每张歌单都会被回填请求源(卡片/封面/详情都靠它);
+//	· 歌曲列表保持为空(这是歌单搜索, 不该混入歌曲)。
 func TestPlaylistKeywordSearchUsesCollectionEndpoint(t *testing.T) {
 	var mu sync.Mutex
 	var gotAction, gotKeyword string

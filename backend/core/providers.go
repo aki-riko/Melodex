@@ -32,7 +32,7 @@ type UserProfilePlaylistsFunc func(userID string, page, limit int) ([]model.Remo
 type UserSearchFunc func(keyword string) ([]model.RemoteUser, error)
 
 var (
-	allProviderNames = []string{"netease", "qq", "kugou", "kuwo", "migu", "fivesing", "jamendo", "joox", "qianqian", "soda", "bilibili", "apple", "fma", "internetarchive"}
+	allProviderNames        = []string{"netease", "qq", "kugou", "kuwo", "migu", "fivesing", "jamendo", "joox", "qianqian", "soda", "bilibili", "apple", "fma", "internetarchive"}
 	collectionProviderNames = []string{"netease", "qq", "kugou", "kuwo", "migu"}
 	// defaultProviderNames 是歌曲搜索默认扇出的源。apple 已从中摘除(2026-09):
 	// 实测其上游已变(快照正则写死旧 JWT 头 (?=eyJh), Apple 改发 eyJ0 开头), 每次搜索
