@@ -2027,6 +2027,47 @@ chunked;现在 `[stream-range] probe failed` 会记录失败原因(status/conten
     正常情况"主力源(qq/netease)齐了就返回",实测端到端 2~3s;想多等一会儿多收几个源就调大它。
     `MELODEX_NETEASE_NATIVE_SEARCH=0` 可让网易退回快照实现(慢 130 倍,不建议)。
 
+## 安卓:其他应用播完后自动续播(2026-12-18)
+
+用户反馈「其他应用结束播放之后继续播放音乐, 每次都要自己点」。
+
+**根因(实证, 非推测)**:
+- 其他应用用 `AUDIOFOCUS_GAIN` 抢焦点(模拟器实测番茄短剧 `req=1 flags=0x0`),
+  系统给 ExoPlayer 发 `AUDIOFOCUS_LOSS`(永久);media3 1.11.1 的 `AudioFocusManager`
+  在 LOSS 时 `playWhenReady=false`(reason=`AUDIO_FOCUS_LOSS`)并**主动放弃焦点**
+  (`abandonAudioFocusIfHeld`)。AOSP `FocusRequester.handleFocusLossFromGain` 对 GAIN
+  抢占的旧持有者返回 definitive loss 并移出焦点栈 —— 对方结束后我们**永远收不到
+  `AUDIOFOCUS_GAIN`**,只能手动点播放。
+- 模拟器(AOSP 15)用普通非特权探针 app 实测: 自己持焦点后短剧 app 起播 →
+  探针收到 `onAudioFocusChange=-1`; 返回桌面短剧暂停(焦点栈里仍挂着它, 但它的
+  AudioTrack 变 `paused`)→ **没有** `onAudioFocusChange=1`,事件日志只有 `callback configs=[]`;
+  此时探针重新 `requestAudioFocus(GAIN)` 返回 `1`(立即授予)。
+- `AudioManager.getActivePlaybackConfigurations()` 对普通 app **无需权限**,只返回
+  当前仍在播放的**匿名**条目(usage/contentType 可见, uid/piid 已抹掉);暂停/释放的
+  不会出现。`isMusicActive()` 是全局 STREAM_MUSIC 状态、同样无需权限,作为个别 ROM
+  过滤匿名条目时的兜底。
+
+**实现**(`PlaybackService.kt` + 纯逻辑 `FocusResumeController.kt`):
+- 监听 `onPlayWhenReadyChanged(false, AUDIO_FOCUS_LOSS)`(永久失焦)与
+  `onPlaybackSuppressionReasonChanged(TRANSIENT_AUDIO_FOCUS_LOSS)`(瞬态失焦) →
+  进入「等待续播」并每 500ms 轮询一次。
+- 轮询条件 `otherPlaybackActive = audioManager.mode != MODE_NORMAL ||
+  activePlaybackConfigurations.isNotEmpty() || isMusicActive`: 有别的应用在出声/
+  通话中就重置静默计时;连续 **1.5s** 静默才 `player.play()` 重新申请焦点。
+  - 还没观察到对方出声时改用 **5s** 静默(`unseenQuietMs`): 对方抢了焦点但还在缓冲,
+    直接续播会把焦点抢回来,ExoPlayer 系播放器收到 LOSS 会把自己暂停 —— 等于按停对方视频。
+  - 静默期防对方切集空档(实测同一 app 15~50ms 内 abandon→request):太短会在两集之间续播。
+  - 瞬态失焦被压制时 `playWhenReady` 仍为 true,续播前先 `pause()` 再 `play()`
+    才会让 media3 重新申请焦点。
+- 以下情况清掉等待: 用户显式播放/暂停(`onPlayerCommandRequest` 的 `COMMAND_PLAY_PAUSE`、
+  媒体暂停键、`playWhenReady=true`、非失焦原因的 `playWhenReady=false`)、睡眠定时到点、
+  耳机拔出(validated noisy)、服务销毁。
+- 门禁: `FocusResumeControllerTest`(8 项, 锁静默期/切集空档/未观测 5s/通话/取消/空闲)。
+
+**未验证**: 真机(OPPO/vivo 等 OEM 的 AudioService 是否同样返回匿名活跃条目)与
+真实 Melodex 播放端到端 —— 原生改动需发新 APK 后才生效; 模拟器只验证了平台机制与
+普通 app 可见性,AOSP 源码/字节码为机制依据。
+
 ## 安卓打包与装机(2026-11-12 实测)
 
 APK 是外壳(`server.url = https://music.9li.life`),页面内容随 NAS 部署更新;**启动器图标、原生插件**等改动必须重新装 APK。

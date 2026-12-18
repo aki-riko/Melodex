@@ -42,6 +42,51 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private lateinit var audioManager: AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
+    // 其他应用用 AUDIOFOCUS_GAIN 抢走焦点后, media3 会暂停并放弃焦点, 对方结束
+    // 也不会再回调 —— 这里在静默期后自己重新 play() 申请焦点续播(见 FocusResumeController)。
+    private val focusResumeController = FocusResumeController(
+        quietMs = FOCUS_RESUME_QUIET_MS,
+        unseenQuietMs = FOCUS_RESUME_UNSEEN_QUIET_MS,
+    )
+    private val focusResumePoll = object : Runnable {
+        override fun run() {
+            if (!focusResumeController.isAwaiting) return
+            val otherPlaybackActive = try {
+                // 非特权应用拿到的 getActivePlaybackConfigurations() 只含仍在播放的
+                // 匿名条目(已过滤暂停/释放), 所以非空就代表有别的应用在出声。
+                // isMusicActive() 是全局 STREAM_MUSIC 状态(无需权限), 作为
+                // 个别 ROM 可能过滤匿名条目时的兜底信号。
+                audioManager.mode != AudioManager.MODE_NORMAL ||
+                    audioManager.activePlaybackConfigurations.isNotEmpty() ||
+                    audioManager.isMusicActive
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "audio focus resume poll failed", error)
+                cancelFocusResume("poll_failed")
+                return
+            }
+            if (!focusResumeController.shouldResume(SystemClock.elapsedRealtime(), otherPlaybackActive)) {
+                mainHandler.postDelayed(this, FOCUS_RESUME_POLL_MS)
+                return
+            }
+            val player = mediaSession?.player
+            if (player == null || player.mediaItemCount == 0) {
+                cancelFocusResume("nothing_to_resume")
+                return
+            }
+            if (player.isPlaying) {
+                cancelFocusResume("already_playing")
+                return
+            }
+            cancelFocusResume("resuming")
+            Log.i(TAG, "audio focus resume: other playback finished, resuming")
+            if (player.playWhenReady) {
+                // AUDIOFOCUS_LOSS_TRANSIENT 压制时 playWhenReady 仍是 true,
+                // 必须 pause→play 才会让 media3 重新申请焦点。
+                player.pause()
+            }
+            player.play()
+        }
+    }
     private val platformMediaAudioAttributes = android.media.AudioAttributes.Builder()
         .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
         .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -110,10 +155,26 @@ class PlaybackService : MediaSessionService() {
                 "index=${player?.currentMediaItemIndex} positionMs=${player?.currentPosition} " +
                 "state=${player?.playbackState} suppression=${player?.playbackSuppressionReason}"
             if (playWhenReady) Log.i(TAG, message) else Log.w(TAG, message)
+            if (playWhenReady) {
+                cancelFocusResume("playback_started")
+            } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
+                beginAwaitingFocusResume()
+            } else {
+                cancelFocusResume("play_when_ready_false")
+            }
         }
 
         override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
             Log.w(TAG, "suppressionReason=$playbackSuppressionReason")
+            when (playbackSuppressionReason) {
+                Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS ->
+                    beginAwaitingFocusResume()
+                // 瞬态失焦在对方正常归还焦点时由 media3 自行恢复; 此时也会落到这里。
+                Player.PLAYBACK_SUPPRESSION_REASON_NONE -> {
+                    val player = mediaSession?.player
+                    if (player?.playWhenReady == true) cancelFocusResume("suppression_cleared")
+                }
+            }
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -168,6 +229,10 @@ class PlaybackService : MediaSessionService() {
                 "controller command=${playerCommandName(playerCommand)}($playerCommand) " +
                     controllerDescription(controller),
             )
+            // 用户通过通知/控制器显式点播放或暂停时, 清掉等待对方结束的自动续播。
+            if (playerCommand == Player.COMMAND_PLAY_PAUSE) {
+                cancelFocusResume("controller_command")
+            }
             return SessionResult.RESULT_SUCCESS
         }
 
@@ -185,6 +250,7 @@ class PlaybackService : MediaSessionService() {
                     controllerDescription(controller),
             )
             if (keyEvent.action != KeyEvent.ACTION_DOWN || keyEvent.repeatCount > 0) return true
+            cancelFocusResume("media_pause_key")
             deferMediaPause(session.player)
             return true
         }
@@ -260,7 +326,10 @@ class PlaybackService : MediaSessionService() {
             },
             playback = object : SleepTimerPlayback {
                 override val isPlaying: Boolean get() = player.isPlaying
-                override fun pause() = player.pause()
+                override fun pause() {
+                    cancelFocusResume("sleep_timer")
+                    player.pause()
+                }
                 override fun setPauseAtEndOfMediaItems(enabled: Boolean) {
                     player.setPauseAtEndOfMediaItems(enabled)
                 }
@@ -277,6 +346,7 @@ class PlaybackService : MediaSessionService() {
         PlaybackRuntime.sleepTimer?.clear()
         PlaybackRuntime.sleepTimer = null
         mainHandler.removeCallbacksAndMessages(null)
+        focusResumeController.cancel()
         deferredMediaPause = null
         pendingNoisyEvent = null
         unregisterRouteMonitoring()
@@ -394,9 +464,24 @@ class PlaybackService : MediaSessionService() {
         mainHandler.removeCallbacks(clearPendingNoisyEvent)
         pendingNoisyEvent = null
         cancelDeferredMediaPause("validated_noisy")
+        cancelFocusResume("validated_noisy")
         Log.w(TAG, "validated noisy route reason=$reason")
         val player = mediaSession?.player ?: return
         if (player.playWhenReady) player.pause()
+    }
+
+    private fun beginAwaitingFocusResume() {
+        focusResumeController.onFocusLost(SystemClock.elapsedRealtime())
+        mainHandler.removeCallbacks(focusResumePoll)
+        mainHandler.postDelayed(focusResumePoll, FOCUS_RESUME_POLL_MS)
+        Log.w(TAG, "audio focus lost; waiting for other playback to finish before resuming")
+    }
+
+    private fun cancelFocusResume(reason: String) {
+        if (!focusResumeController.isAwaiting) return
+        focusResumeController.cancel()
+        mainHandler.removeCallbacks(focusResumePoll)
+        Log.i(TAG, "audio focus auto-resume cancelled reason=$reason")
     }
 
     private fun refreshAudioRoute(reason: String) {
@@ -453,5 +538,8 @@ class PlaybackService : MediaSessionService() {
         const val ROUTE_SETTLE_DELAY_MS = 250L
         const val NOISY_ROUTE_EVIDENCE_WINDOW_MS = 2_000L
         const val MEDIA_PAUSE_CORRELATION_WINDOW_MS = 250L
+        const val FOCUS_RESUME_QUIET_MS = 1_500L
+        const val FOCUS_RESUME_UNSEEN_QUIET_MS = 5_000L
+        const val FOCUS_RESUME_POLL_MS = 500L
     }
 }
