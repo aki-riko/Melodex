@@ -1800,7 +1800,19 @@ chunked;现在 `[stream-range] probe failed` 会记录失败原因(status/conten
 
 ## 部署(NAS,Unraid x86_64)
 
-> **★ 2026-12-12 生产已迁移到 `192.168.1.110`(Debian x86_64),不再是 192.168.1.99。**
+> **★★ 2026-12-18 生产已迁回 `192.168.1.99`(Unraid),部署目录 `/mnt/user/appdata/melodex-src`。**
+> - 镜像仍用 GHCR 的 `:edge`(`.env` 的 `MELODEX_IMAGE=ghcr.io/aki-riko/melodex:edge`),
+>   发版流程同下方 110 那套:CI 构建 → `docker pull` → `docker compose up -d --no-build --no-deps <服务>`;
+>   .99 直连 GHCR 拉大镜像可能很慢,可从已有镜像的机器 `docker save | gzip -1 | ssh … 'gunzip | docker load'` 传输。
+> - soda-signer、Subsonic 和代理配置都写在 `docker-compose.override.yml` 里,代理地址是 `192.168.1.99:7890`;
+>   下载目录直接 bind 本机 `/mnt/user/data/media/link/音乐`,不再经过 NFS。
+> - 8329 端口由 Melodex 自己监听;`/mnt/user/appdata/port-forward` 里转发到 110 的 8329 那一行已删除
+>   (备份为 `*.bak-20261218-migrate`)。
+> - 110 上的四个容器只是停止,没有删除,数据保留,`docker compose start` 即可回退
+>   (回退前要先恢复 port-forward 的 8329 转发)。
+> - 下面 110 那段是 12-12~12-18 的历史记录。
+>
+> **★ 2026-12-12 生产已迁移到 `192.168.1.110`(Debian x86_64),不再是 192.168.1.99。**(已于 12-18 迁回,见上)
 > 新部署形态与本节历史记录不同:
 > - 部署目录 **`/opt/melodex-src`**,只有 `docker-compose.yml` + `docker-compose.override.yml`
 >   + `.env` + `data/`,**没有源码也没有 `.git`**;
