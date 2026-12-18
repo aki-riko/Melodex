@@ -340,6 +340,41 @@ class BilibiliSearchTests(unittest.TestCase):
         # 链接指向投稿页。
         self.assertEqual(by_id["BV1test00001"]["link"], "https://www.bilibili.com/video/BV1test00001")
 
+    def test_multi_part_id_stays_stable_when_one_episode_fails(self):
+        """多 P 投稿某个分 P 取址失败时, 其余分 P 的 ID 仍须用 bvid-cid(不能退化成 bvid)。"""
+        view = {
+            "code": 0,
+            "data": {
+                "title": "合集",
+                "pages": [
+                    {"cid": 101, "part": "P1"},
+                    {"cid": 102, "part": "P2"},
+                ],
+            },
+        }
+
+        def playurl(url):
+            if "cid=102" in url:
+                raise RuntimeError("transient playurl failure")
+            return {
+                "code": 0,
+                "data": {
+                    "timelength": 100000,
+                    "dash": {"audio": [{"bandwidth": 128000, "baseUrl": "https://cdn.invalid/p1.m4s"}]},
+                },
+            }
+
+        session = _FakeSession({
+            bilibili_source.SEARCH_URL: {"code": 0, "data": {"result": [
+                {"bvid": "BV1multi", "title": "合集", "author": "UP主", "duration": "3:20"},
+            ]}},
+            bilibili_source.VIEW_URL: view,
+            bilibili_source.PLAYURL_URL: playurl,
+        })
+        songs = bilibili_source.search("合集", 5, session=session)
+        self.assertEqual(len(songs), 1)
+        self.assertEqual(songs[0]["id"], "BV1multi-101")
+
     def test_search_marks_unresolvable_as_invalid(self):
         """取不到地址的歌必须 is_invalid, 不能假装可播。"""
         session = _FakeSession({

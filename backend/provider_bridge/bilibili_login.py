@@ -62,13 +62,13 @@ BILIBILI_HEADERS = {
     "Accept": "application/json, text/plain, */*",
 }
 
-# 内层状态码 → 前端阶段。实测只确认了 86101(未扫码);
-# 其余按 bilibili 官方文档的语义填, **未实测到的码不猜** ——
-# 落到 failed 时会把上游 message 带进去, 用户至少能看到真实原因。
+# 内层状态码 → 前端阶段(语义见 bilibili-API-collect 扫码登录协议文档):
+#   86101 未扫码; 86090 已扫码未确认; 86038 二维码已失效。
+#   未登记的状态码不猜, 落 failed 时把上游 message 带进去。
 BILIQR_PHASE_BY_CODE = {
-    86090: "expired",   # 二维码已过期
+    86038: "expired",   # 二维码已失效
     86101: "waiting",   # 未扫码(实测)
-    86038: "scanned",   # 已扫码未确认
+    86090: "scanned",   # 已扫码未确认
 }
 # 成功码不在上表: bilibili 成功时内层 code 为 0 且 url 非空(带 SESSDATA 的回跳地址)。
 
@@ -133,7 +133,23 @@ def check(key: str, *, session=None) -> dict[str, Any]:
     )
     response.raise_for_status()
     payload = json.loads(response.content.decode("utf-8"))
-    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    meta = payload if isinstance(payload, dict) else {}
+    outer_code = response_code(meta)
+    if outer_code != 0:
+        # 外层报错(如 -509 请求过于频繁 / -400 参数错)时 data 常为 null:
+        # 不能把它当成内层 code=0, 更不能丢掉上游 message 让前端只看到笼统失败。
+        outer_message = string(meta.get("message"))
+        LOGGER.info("[bilibili] 扫码轮询外层错误 code=%s: %s", outer_code, outer_message)
+        detail = f"{outer_message}（上游 code={outer_code}）" if outer_message else f"上游 code={outer_code}"
+        return {"result": {
+            "source": "bilibili",
+            "key": key,
+            "status": "failed",
+            "message": detail,
+            "cookies": {},
+            "extra": {"upstream_code": str(outer_code)},
+        }}
+    data = meta.get("data") if isinstance(meta.get("data"), dict) else {}
     inner_code = response_code(data)
     message = string(data.get("message"))
     cookies = _session_cookies(response)

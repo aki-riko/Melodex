@@ -431,7 +431,7 @@ func subsonicSearch3(c *gin.Context) {
 	songs, _ := concurrentKeywordSearch(query, "song", defaultSourcesForSearchType("song"))
 
 	// 同名不同歌只保留主版本的原唱标记(与 /api/v1/search 同一规则)。
-	// 放在排序前: originalTopLayer 会用到标记, 收敛后的标记才该参与排序。
+	// 放在排序前: originalTopLayerName 依赖标记收敛后的结果参与排序。
 	pruneSameTitleOriginals(songs, query)
 
 	// 验活前先按综合分(本地相关+上游名次,此时无码率)预排序再裁候选 ——
@@ -666,43 +666,65 @@ func isOriginalSong(song model.Track) bool {
 	return song.Extra != nil && strings.TrimSpace(song.Extra["is_original"]) == "1"
 }
 
-// originalTopLayer 判断该原唱是否应进入「原唱置顶层」(排序最高优先级)。
+// originalTopLayerName 返回本次结果集里应进入「原唱置顶层」(排序最高优先级)的歌名
+// (小写、去首尾空白)。
 //
 // 为什么不是「标了原唱就置顶」: 多源宽松匹配会带进大量**与查询无关**、但恰好
 // 被平台标为原唱的结果。实测搜「Gentleman 爱情」时酷我返回的
 // 「演员 / 薛之谦」「绅士 / 薛之谦」都带 is_original=1, 无条件置顶会把它们
 // 全部顶到真正的 Gentleman 原唱前面 —— 那是比不置顶更糟的错序。
 //
-// 因此只认**歌名与查询词完全相等**的原唱: 搜「Gentleman 爱情」时只有歌名为
-// 「Gentleman」的那条进层, 剧中改编版(歌名形如「Gentleman（爱情公寓）x0.9」)
-// 与无关曲都留在原层级里按综合分排。单句查询(搜「晴天」)天然满足, 与既有结果等价。
-func originalTopLayer(song model.Track, query string) bool {
-	if !isOriginalSong(song) {
-		return false
+// 判据: 歌名必须与查询词完全相等, 或是查询词开头的一段整词前缀, 且在所有结果中
+// 取最长的那条:
+//   - 搜「Gentleman 爱情」: 歌名「Gentleman」是查询词前缀 → 置顶; 歌名为「爱情」的
+//     无关曲不是开头前缀, 不会被顶上来; 改编版「Gentleman（爱情公寓）x0.9」也不是
+//     整词前缀, 留在原层级里按综合分排。
+//   - 搜「Love Story」: 同时存在「Love」与「Love Story」时取更长的「Love Story」,
+//     歌名为「Love」的无关原唱不会仅凭一个分词进入最高层。
+//   - 搜「晴天」: 歌名与查询词完全相等, 与既有结果等价。
+func originalTopLayerName(songs []model.Track, query string) string {
+	trimmed := normalizeOriginalLayerText(query)
+	if trimmed == "" {
+		return ""
 	}
-	name := strings.ToLower(strings.TrimSpace(song.Name))
-	trimmed := strings.ToLower(strings.TrimSpace(query))
-	if name == "" || trimmed == "" {
-		return false
-	}
-	if name == trimmed {
-		return true
-	}
-	for _, part := range strings.Fields(trimmed) {
-		if name == part {
-			return true
+	best := ""
+	for _, song := range songs {
+		name := normalizeOriginalLayerText(song.Name)
+		if name == "" {
+			continue
+		}
+		if name != trimmed && !strings.HasPrefix(trimmed, name+" ") {
+			continue
+		}
+		if len([]rune(name)) > len([]rune(best)) {
+			best = name
 		}
 	}
-	return false
+	return best
 }
 
-// sortSongsByRelevance 原地排序: 原唱置顶层优先(见 originalTopLayer),
+// isOriginalTopLayer 判断该结果是否为置顶候选歌名的原唱。
+func isOriginalTopLayer(song model.Track, topLayerName string) bool {
+	if topLayerName == "" || !isOriginalSong(song) {
+		return false
+	}
+	return normalizeOriginalLayerText(song.Name) == topLayerName
+}
+
+// normalizeOriginalLayerText 统一大小写与空白(含全角空格), 让「Gentleman　爱情」
+// 这类输入与 ASCII 空格写法按同一个前缀比较。
+func normalizeOriginalLayerText(value string) string {
+	return strings.ToLower(strings.Join(strings.Fields(value), " "))
+}
+
+// sortSongsByRelevance 原地排序: 原唱置顶层优先(见 originalTopLayerName),
 // 层内综合分(本地相关+上游名次)降序,
 // 同分按真实码率(验活回填的 Bitrate)降序(无损正版顶到翻唱前 ≈ 近似原唱置顶),
 // 再同则保持稳定。
 func sortSongsByRelevance(songs []model.Track, query string) {
+	topLayerName := originalTopLayerName(songs, query)
 	sort.SliceStable(songs, func(i, j int) bool {
-		oi, oj := originalTopLayer(songs[i], query), originalTopLayer(songs[j], query)
+		oi, oj := isOriginalTopLayer(songs[i], topLayerName), isOriginalTopLayer(songs[j], topLayerName)
 		if oi != oj {
 			return oi
 		}
@@ -728,7 +750,7 @@ func sortSongsByRelevance(songs []model.Track, query string) {
 // ★ 所以这里用**三级排序**：
 //
 //	第一级 = 可播等级（0 有凭据且免费 / 1 有凭据需 VIP / 2 无凭据免费 / 3 无凭据需 VIP）
-//	第二级 = 原唱置顶层（见 originalTopLayer；只认歌名与查询词完全相等的原唱）
+//	第二级 = 原唱置顶层（见 originalTopLayerName；歌名与查询词完全相等或为其最长整词前缀的原唱）
 //	第三级 = 原有的综合分，再按码率。
 //	观测效果：会员能放的那批整体在前，原唱在其所属可播等级内排在最前，
 //	但**每一批内部**仍然是相关性优先。
@@ -748,11 +770,12 @@ func sortSongsByPlayabilityThenRelevance(songs []model.Track, query string, cook
 		bitrate  int
 	}
 	items := make([]ranked, len(songs))
+	topLayerName := originalTopLayerName(songs, query)
 	for index, song := range songs {
 		items[index] = ranked{
 			song:     song,
 			tier:     songPlayabilityTier(song, cookies),
-			original: originalTopLayer(song, query),
+			original: isOriginalTopLayer(song, topLayerName),
 			score:    combinedScore(song, query),
 			bitrate:  song.Bitrate,
 		}

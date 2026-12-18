@@ -163,12 +163,38 @@ func TestPruneSameTitleOriginalsFeedsTopLayer(t *testing.T) {
 	}
 
 	pruneSameTitleOriginals(songs, "童话")
+	topLayerName := originalTopLayerName(songs, "童话")
 
-	if !originalTopLayer(songs[0], "童话") {
+	if !isOriginalTopLayer(songs[0], topLayerName) {
 		t.Fatal("主版本(光良)应保留原唱标记并进入置顶层")
 	}
-	if originalTopLayer(songs[1], "童话") {
+	if isOriginalTopLayer(songs[1], topLayerName) {
 		t.Fatal("被收掉标记的同名另一首不得再进入原唱置顶层")
+	}
+}
+
+// 单字歌手不得被当作查询点名的意图：单字母/单字会命中任意含该字符的查询词
+// (如歌手 "O" 匹配查询 "Love Story" 里的 o)，否则会把无关分组当成主版本。
+func TestPruneSameTitleOriginalsIgnoresSingleCharArtistIntent(t *testing.T) {
+	songs := []model.Track{
+		trackWith("Love Story", "Taylor Swift", "netease", map[string]string{
+			"_rank": "0", "is_original": "1",
+		}),
+		trackWith("Love Story", "O", "kuwo", map[string]string{
+			"_rank": "4", "is_original": "1",
+		}),
+	}
+
+	pruned := pruneSameTitleOriginals(songs, "Love Story")
+
+	if pruned != 1 {
+		t.Fatalf("应以综合分最高的 Taylor Swift 为主版本并收掉 O 的 1 个标记, 实际收掉 %d 个", pruned)
+	}
+	if songs[0].Extra["is_original"] != "1" {
+		t.Fatalf("主版本的原唱标记必须保留, extra=%v", songs[0].Extra)
+	}
+	if songs[1].Extra["is_original"] != "" {
+		t.Fatalf("单字歌手不应靠查询意图成为主版本, 其标记必须收掉, extra=%v", songs[1].Extra)
 	}
 }
 

@@ -212,12 +212,13 @@ func sameWorkArtistKey(artist string) string {
 // queryMentionsArtist 判断查询词是否点名了某位歌手(用于主版本判定)。
 //
 // 整串包含(「童话 光良」)或任一分词包含(「Missing my lover Sammy Robz」)都算。
-// 跳过单字分词, 避免「光」这类单字把不相关的歌手误判成查询意图。
+// 单字歌手/分词一律跳过(如「O」会命中任何含字母 o 的查询词), 避免把不相关的歌手
+// 误判成查询意图。
 // 这是"用户已经用查询表达了要听谁的版本", 比综合分更直接; 分词与
 // sameWorkArtistKey 一致, 因此合唱顺序不同也能命中。
 func queryMentionsArtist(query, artist string) bool {
 	artist = normalizeArtistToken(artist)
-	if artist == "" {
+	if len([]rune(artist)) < 2 {
 		return false
 	}
 	query = strings.ToLower(query)

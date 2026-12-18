@@ -146,12 +146,24 @@ class BilibiliQRCheckTests(unittest.TestCase):
         self.assertIn("86001", result["message"])
 
     def test_expired_and_scanned_codes_map_correctly(self):
-        for code, expected in ((86090, "expired"), (86038, "scanned")):
+        # 86038=已失效、86090=已扫码未确认(写反会让扫码后立刻被判过期并停止轮询)。
+        for code, expected in ((86038, "expired"), (86090, "scanned")):
             session = _FakeSession({bilibili_login.POLL_URL: {
                 "code": 0, "data": {"code": code, "message": "x", "url": ""},
             }})
             result = bilibili_login.check("k", session=session)["result"]
             self.assertEqual(result["status"], expected, code)
+
+    def test_outer_nonzero_code_reports_upstream_message(self):
+        """外层 code!=0 且 data=null 时必须报 failed 并带上游原因, 不得读成内层 code=0。"""
+        session = _FakeSession({bilibili_login.POLL_URL: {
+            "code": -509, "message": "请求过于频繁", "data": None,
+        }})
+        result = bilibili_login.check("k", session=session)["result"]
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("请求过于频繁", result["message"])
+        self.assertIn("-509", result["message"])
+        self.assertEqual(result["extra"]["upstream_code"], "-509")
 
     def test_missing_key_raises(self):
         with self.assertRaises(ValueError):

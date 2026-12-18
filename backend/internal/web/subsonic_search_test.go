@@ -577,6 +577,34 @@ func TestSortSongsByRelevanceOriginalLayerIgnoresUnrelatedSongs(t *testing.T) {
 	}
 }
 
+// 原唱置顶只认「查询词开头的最长整词前缀」, 不能把任意一个查询分词当成歌名匹配:
+// 搜「Gentleman 爱情」时歌名为《爱情》的无关原唱不得被顶到 Gentleman 前面。
+func TestSortSongsByRelevanceOriginalLayerIgnoresTokenTitleCollision(t *testing.T) {
+	q := "Gentleman 爱情"
+	songs := []model.Track{
+		{Name: "爱情", Artist: "莫文蔚", Extra: map[string]string{"_rank": "0", "has_lossless": "1", "is_original": "1"}, Bitrate: 900},
+		{Name: "Gentleman", Artist: "戴爱玲, 刘伟德", Extra: map[string]string{"_rank": "6", "has_lossless": "1", "is_original": "1"}, Bitrate: 900},
+	}
+	sortSongsByRelevance(songs, q)
+	if songs[0].Name != "Gentleman" {
+		t.Fatalf("歌名为查询分词而非前缀的无关原唱不得进置顶层, 实际首位 %q", songs[0].Name)
+	}
+}
+
+// 多词歌名时取最长前缀: 搜「Love Story」同页出现「Love」与「Love Story」,
+// 只有更长的「Love Story」进原唱置顶层, 歌名「Love」的无关原唱不得靠分词置顶。
+func TestSortSongsByRelevanceOriginalLayerUsesLongestTitlePrefix(t *testing.T) {
+	q := "Love Story"
+	songs := []model.Track{
+		{Name: "Love", Artist: "X", Extra: map[string]string{"_rank": "0", "has_lossless": "1", "is_original": "1"}, Bitrate: 900},
+		{Name: "Love Story", Artist: "Taylor Swift", Extra: map[string]string{"_rank": "6", "has_lossless": "1", "is_original": "1"}, Bitrate: 900},
+	}
+	sortSongsByRelevance(songs, q)
+	if songs[0].Name != "Love Story" {
+		t.Fatalf("应优先置顶最长前缀歌名的原唱, 实际首位 %q", songs[0].Name)
+	}
+}
+
 // 会员偏好仍然是最外层: 原唱置顶只在其所属可播等级内生效。
 // 「无凭据 + VIP」的原唱不能盖过「有凭据且可放」的版本 —— 那会让用户
 // 点第一条就放不出来(既有决策, 见 sortSongsByPlayabilityThenRelevance)。

@@ -330,6 +330,9 @@ func suggestSearchCacheSongs(query string, limit int) []model.Track {
 			continue
 		}
 		for _, song := range cached.Songs {
+			// 搜索缓存行可能来自旧版本(版本号只换 key, 旧行仍在表里): 歌名展示
+			// 仍必须走唯一出口 displaySongName, 否则下拉里会冒出未清洗的旧名。
+			song.Name = displaySongName(song.Source, song.Name)
 			if !songMatchesSuggestion(song, q) {
 				continue
 			}

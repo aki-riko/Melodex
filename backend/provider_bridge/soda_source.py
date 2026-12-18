@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
@@ -57,8 +58,13 @@ PAGE_SIZE = 20
 _status = StatusRecorder()
 
 
-class SodaSignerUnavailable(RuntimeError):
-    """签名服务未配置 / 不可达。必须向上抛，不能吞成空结果。"""
+class SodaSignerUnavailable(ValueError):
+    """签名服务未配置 / 不可达。必须向上抛，不能吞成空结果。
+
+    继承 ValueError 而不是 RuntimeError: sidecar 只对 ValueError 把真实原因
+    回传给 Go 侧(server.py), 否则「请运行 soda_signer」的明确提示会变成笼统的
+    provider request failed。
+    """
 
 
 def _record_status(**fields: Any) -> None:
@@ -141,6 +147,16 @@ def reset_for_tests() -> None:
         _device_id = ""
 
 
+def _remember_device_id(value: Any) -> None:
+    """以签名服务实际使用的 device_id 为准；换设备号/重建状态卷后自愈。"""
+    device_id = strict_string(value)
+    if not device_id:
+        return
+    global _device_id
+    with _device_lock:
+        _device_id = device_id
+
+
 def _sign(url: str, headers: dict[str, str]) -> dict[str, str]:
     base = _require_signer()
     lines = "\r\n".join(f"{key}\r\n{value}" for key, value in headers.items())
@@ -155,6 +171,7 @@ def _sign(url: str, headers: dict[str, str]) -> dict[str, str]:
         payload = response.json()
     except Exception as error:  # noqa: BLE001
         raise SodaSignerUnavailable(f"汽水签名失败: {error}") from error
+    _remember_device_id(payload.get("device_id"))
     signature = payload.get("headers") or {}
     signed = dict(headers)
     signed.update({str(key): str(value) for key, value in signature.items()})
@@ -194,7 +211,7 @@ def _get_json(url: str) -> dict[str, Any]:
     if not response.content:
         raise RuntimeError("汽水上游返回空响应（签名可能未被接受）")
     if response.content[:2] == b"\x1f\x8b":
-        return json.loads(response.content.decode("utf-8"))
+        return json.loads(gzip.decompress(response.content).decode("utf-8"))
     return response.json()
 
 
@@ -384,7 +401,13 @@ def resolve_by_id(song_id: str, cookie: str = "") -> dict[str, str]:
     song_id = strict_string(song_id)
     if not song_id:
         return {"url": "", "ext": ""}
-    resolution = _resolve_play(song_id)
+    try:
+        resolution = _resolve_play(song_id)
+    except SodaSignerUnavailable:
+        raise
+    except Exception as error:  # noqa: BLE001 - 单首按 ID 失败由调用方回退搜索
+        LOGGER.warning("[soda] 按 ID 取址失败 id=%s: %s", song_id, error)
+        return {"url": "", "ext": ""}
     return {
         "url": strict_string(resolution.get("url")),
         "ext": strict_string(resolution.get("ext")),
@@ -402,7 +425,13 @@ def fetch_lyric(song_id: str, cookie: str = "") -> str:
     song_id = strict_string(song_id)
     if not song_id:
         return ""
-    detail = _get_json(_track_url(song_id))
+    try:
+        detail = _get_json(_track_url(song_id))
+    except SodaSignerUnavailable:
+        raise
+    except Exception as error:  # noqa: BLE001 - 取歌词尽力而为, 失败返回空串
+        LOGGER.warning("[soda] 取歌词失败 id=%s: %s", song_id, error)
+        return ""
     lyric = detail.get("lyric") or {}
     content = strict_string(lyric.get("content"))
     if not content:

@@ -943,6 +943,90 @@ func TestSodaResolveCacheKeepsPlayAuth(t *testing.T) {
 	}
 }
 
+// 汽水按 ID 取址若只拿到 URL、没有 play_auth(上游未下发或历史 sidecar),
+// 必须视为未命中并回退搜索, 不能把一份无法解密的结果当成成功返回。
+func TestSodaResolveByIDWithoutPlayAuthFallsBackToSearch(t *testing.T) {
+	resetProviderBridgeStateForTest()
+	defer resetProviderBridgeStateForTest()
+
+	var resolveCalls, searchCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/resolve":
+			resolveCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"url": "https://media.example.test/by-id-no-auth.m4a", "ext": "m4a",
+			})
+		case "/v1/search":
+			searchCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"songs": []providermodel.Track{{
+					ID: "soda-1", Source: "soda", Name: "晴天", Artist: "歌手",
+					URL: "https://media.example.test/by-search.m4a", Ext: "m4a",
+					Extra: map[string]string{"play_auth": "auth-search"},
+				}},
+			})
+		default:
+			t.Errorf("unexpected provider request: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	t.Setenv(providerBridgeURLEnv, server.URL)
+
+	song := providermodel.Track{ID: "soda-1", Source: "soda", Name: "晴天", Artist: "歌手"}
+	media, err := ResolveProviderMedia(&song)
+	if err != nil || media.URL != "https://media.example.test/by-search.m4a" || media.PlayAuth != "auth-search" {
+		t.Fatalf("media = %#v, err = %v; 期望回退搜索拿到带 play_auth 的地址", media, err)
+	}
+	if resolveCalls.Load() != 1 || searchCalls.Load() != 1 {
+		t.Fatalf("resolve=%d search=%d, 期望回退搜索", resolveCalls.Load(), searchCalls.Load())
+	}
+}
+
+// 缓存里若残留一条"有 URL 无 play_auth"的汽水记录, 不得阻塞搜索回退。
+// 旧实现: 缓存校验判未命中 → 按 ID 失败 → resolveProviderSong 再次缓存命中返回旧记录 → 直接报错。
+func TestSodaInvalidCacheEntryDoesNotBlockSearchFallback(t *testing.T) {
+	resetProviderBridgeStateForTest()
+	defer resetProviderBridgeStateForTest()
+
+	cookie := cookieForSource("soda")
+	cacheProviderSong(providermodel.Track{
+		ID: "soda-cache-1", Source: "soda", Name: "晴天", Artist: "歌手",
+		URL: "https://media.example.test/stale.m4a", Ext: "m4a",
+	}, cookie)
+
+	var searchCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/resolve":
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "not found"})
+		case "/v1/search":
+			searchCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"songs": []providermodel.Track{{
+					ID: "soda-cache-1", Source: "soda", Name: "晴天", Artist: "歌手",
+					URL: "https://media.example.test/fresh.m4a", Ext: "m4a",
+					Extra: map[string]string{"play_auth": "auth-fresh"},
+				}},
+			})
+		default:
+			t.Errorf("unexpected provider request: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	t.Setenv(providerBridgeURLEnv, server.URL)
+
+	song := providermodel.Track{ID: "soda-cache-1", Source: "soda", Name: "晴天", Artist: "歌手"}
+	media, err := ResolveProviderMedia(&song)
+	if err != nil || media.URL != "https://media.example.test/fresh.m4a" || media.PlayAuth != "auth-fresh" {
+		t.Fatalf("media = %#v, err = %v; 期望忽略缺 play_auth 的旧缓存并回退搜索", media, err)
+	}
+	if searchCalls.Load() != 1 {
+		t.Fatalf("search calls = %d, 期望 1", searchCalls.Load())
+	}
+}
+
 // 汽水缓存条目缺 play_auth 必须视为未命中(让调用方回退重新取址),
 // 不能返回一份放不了/下不了的结果; 其他源没有这个字段, 保持原行为。
 func TestSodaCachedMediaRequiresPlayAuth(t *testing.T) {

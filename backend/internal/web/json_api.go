@@ -474,7 +474,7 @@ func buildKeywordSearchResponseWithBudget(
 	// 放在排序之前是有意的:这份结果要写进全局搜索缓存, 标记必须在落库前就补齐,
 	// 否则 24h 内所有命中缓存的用户都拿不到徽章。
 	// 排序时会用到它: 歌名与查询词完全相等的原唱进「原唱置顶层」排最前
-	// (见 originalTopLayer, 只认严格同名, 防止无关原唱被顶上来)。
+	// (见 originalTopLayerName, 只认歌名与查询词完全相等或为其最长整词前缀的原唱)。
 	if isTrackSearchType(resp.Type) && len(resp.Songs) > 0 {
 		if annotated := annotateOriginals(resp.Songs, annotateOriginalLookupFunc); annotated > 0 {
 			log.Printf("[search] %s %q: annotated %d original(s) via %s lookup",

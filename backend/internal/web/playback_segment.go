@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/aki-riko/Melodex/backend/core"
@@ -152,6 +153,8 @@ func playbackSegmentTrackFromQuery(c *gin.Context, id, source string) *model.Tra
 	track.Artist = strings.TrimSpace(c.Query("artist"))
 	track.Album = strings.TrimSpace(c.Query("album"))
 	track.Cover = strings.TrimSpace(c.Query("cover"))
+	// 与 trackFromQuery 对齐: stream_quality 判断 m4a 容器无损副本时需要时长估算码率。
+	track.Duration, _ = strconv.Atoi(strings.TrimSpace(c.Query("duration")))
 	track.Extra = parseSongExtraQuery(c.Query("extra"))
 	return track
 }

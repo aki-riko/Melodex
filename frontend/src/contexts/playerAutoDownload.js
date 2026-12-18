@@ -22,6 +22,10 @@ const LOSSLESS_AUDIO_EXTENSIONS = new Set([
 // (如 128k vs 320k、128k vs 无损)才值得重下,避免同一首歌反复重写文件。
 export const SERVER_COPY_UPGRADE_BITRATE_RATIO = 0.7;
 
+// 与后端 stream_quality.go 同一口径: 估算码率达到 800kbps 视为无损级副本,
+// 即使扩展名是 m4a(bilibili flac 档容器就是 m4a, ~3Mbps)也不再判成需要升级。
+export const LOSSLESS_COPY_MIN_BITRATE_KBPS = 800;
+
 // 估算需要可靠时长/体积,过短的文件(前奏试听、错误样本)不参与比较。
 const MIN_ESTIMATE_DURATION_SECONDS = 30;
 
@@ -82,15 +86,24 @@ export const serverCopyNeedsUpgrade = (song, record) => {
 
   const extension = serverDownloadRecordExtension(record);
   const losslessDeclared = songExtraText(song, 'has_lossless') === '1';
+  const onlineBitrate = songNumber(song, 'bitrate');
+  const estimatedBitrate = estimateServerCopyBitrate(record, song?.duration ?? song?.Duration);
 
   if (LOSSLESS_AUDIO_EXTENSIONS.has(extension)) return false;
-  if (losslessDeclared && LOSSY_AUDIO_EXTENSIONS.has(extension)) return true;
+  if (losslessDeclared && LOSSY_AUDIO_EXTENSIONS.has(extension)) {
+    // 无损档的容器也可能是有损扩展名(如 bilibili flac 档是 m4a, ~3Mbps):
+    // 估算码率已达无损级则不重下; 有在线码率证据时按比例判断;
+    // 缺证据才退回旧的逐扩展名规则。
+    if (estimatedBitrate >= LOSSLESS_COPY_MIN_BITRATE_KBPS) return false;
+    if (onlineBitrate > 0 && estimatedBitrate > 0) {
+      return estimatedBitrate < onlineBitrate * SERVER_COPY_UPGRADE_BITRATE_RATIO;
+    }
+    return true;
+  }
   // 扩展名未知(旧记录/无后缀)时不能断言磁盘是有损,只能等码率证据。
   if (extension && !LOSSY_AUDIO_EXTENSIONS.has(extension)) return false;
 
-  const onlineBitrate = songNumber(song, 'bitrate');
   if (onlineBitrate <= 0) return false;
-  const estimatedBitrate = estimateServerCopyBitrate(record, song?.duration ?? song?.Duration);
   if (estimatedBitrate <= 0) return false;
   return estimatedBitrate < onlineBitrate * SERVER_COPY_UPGRADE_BITRATE_RATIO;
 };

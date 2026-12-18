@@ -415,14 +415,18 @@ def resolve_episodes(
     pages = view_data.get("pages")
     if not isinstance(pages, list):
         return []
+    valid_pages = [
+        page for page in pages
+        if isinstance(page, dict) and strict_integer(page.get("cid")) > 0
+    ]
+    # ID 口径必须看投稿总页数而不是"本次成功解析出几个分 P": 某个分 P 的 playurl
+    # 偶发失败时, 若按成功数判单/多 P, 其余分 P 的 ID 会在 bvid 与 bvid-cid 间漂移,
+    # Go 侧精确 ID 匹配与收藏/服务器副本去重就会对不上。
+    total_episodes = len(valid_pages)
 
     episodes: list[dict[str, Any]] = []
-    for page in pages:
-        if not isinstance(page, dict):
-            continue
+    for page in valid_pages:
         cid = strict_integer(page.get("cid"))
-        if cid <= 0:
-            continue
         part = clean_text(page.get("part"))
         try:
             play = client.get(
@@ -450,6 +454,7 @@ def resolve_episodes(
             # flac 档的**容器**是 m4a, 光看扩展名会把它判成有损。
             "tier": audio.get("tier") or "",
             "root_title": root_title,
+            "episode_count": total_episodes,
         })
     return episodes
 
@@ -600,7 +605,7 @@ def search(
                 rank,
                 root_title=episode.get("root_title") or title_of(item),
                 part=episode.get("part", ""),
-                episode_count=len(episodes),
+                episode_count=strict_integer(episode.get("episode_count")) or len(episodes),
             )
             for episode in episodes
         ]

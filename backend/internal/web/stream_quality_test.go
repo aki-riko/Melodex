@@ -233,6 +233,41 @@ func TestDownloadsListExposesAudioFileFacts(t *testing.T) {
 	}
 }
 
+// bilibili 的 flac 档容器仍是 m4a(~3Mbps): 已落盘的无损副本不能仅因扩展名 m4a
+// 被永久当成有损而在每次播放时回源; 旧的 128k 有损 m4a 仍应让位在线无损。
+func TestShouldStreamFromServerCopyDistinguishesLosslessM4a(t *testing.T) {
+	dir := t.TempDir()
+	previous := localMusicDownloadDirProvider
+	localMusicDownloadDirProvider = func() string { return dir }
+	t.Cleanup(func() { localMusicDownloadDirProvider = previous })
+
+	writeSparse := func(name string, size int64) {
+		t.Helper()
+		file, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		if err := file.Truncate(size); err != nil {
+			t.Fatalf("truncate %s: %v", name, err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatalf("close %s: %v", name, err)
+		}
+	}
+
+	track := &model.Track{Duration: 269, Extra: map[string]string{"has_lossless": "1"}}
+	// 269s × ~3154kbps ≈ 106MB: 无损级 m4a 副本应继续优先。
+	writeSparse("lossless.m4a", 106_000_000)
+	if !shouldStreamFromServerCopy("lossless.m4a", track) {
+		t.Fatal("高码率无损 m4a 副本应继续优先, 不应每次回源")
+	}
+	// 269s × ~128kbps ≈ 4.3MB: 旧的有损 m4a 副本仍应让位在线无损。
+	writeSparse("lossy.m4a", 4_300_000)
+	if shouldStreamFromServerCopy("lossy.m4a", track) {
+		t.Fatal("低码率有损 m4a 副本应让位在线无损")
+	}
+}
+
 // shouldStreamFromServerCopy 的纯逻辑表驱动测试。
 func TestShouldStreamFromServerCopy(t *testing.T) {
 	cases := []struct {

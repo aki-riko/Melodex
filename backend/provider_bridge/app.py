@@ -171,6 +171,7 @@ def source_status() -> dict[str, Any]:
         "netease": netease_source.status(),
         "kuwo": kuwo_source.status(),
         "soda": soda_source.status(),
+        "bilibili": bilibili_source.status(),
     }
 
 

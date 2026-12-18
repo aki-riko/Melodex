@@ -47,6 +47,11 @@ class SodaSignerGuardTests(unittest.TestCase):
             with self.assertRaises(soda_source.SodaSignerUnavailable):
                 soda_source.resolve_by_id("123")
 
+    def test_signer_unavailable_is_a_value_error(self):
+        # sidecar 只对 ValueError 回传 str(error); 必须让"未配置签名服务"的
+        # 明确文案到达 Go/前端, 而不是变成笼统的 provider request failed。
+        self.assertTrue(issubclass(soda_source.SodaSignerUnavailable, ValueError))
+
 
 class SodaParsingTests(unittest.TestCase):
     def setUp(self):
@@ -187,6 +192,37 @@ class SodaParsingTests(unittest.TestCase):
         self.assertEqual(result["X-Helios"], "h")
         self.assertEqual(result["X-Medusa"], "m")
         self.assertEqual(result["user-agent"], "LunaPC/3.9.0(30090000)")
+
+    def test_get_json_decompresses_raw_gzip_body(self):
+        import gzip
+
+        class RawGzipResponse:
+            content = gzip.compress(json.dumps({"ok": 1}).encode("utf-8"))
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                raise AssertionError("gzip body must be decompressed before json()")
+
+        with mock.patch.object(soda_source, "_sign", return_value={}):
+            with mock.patch.object(soda_source._session, "get", return_value=RawGzipResponse()):
+                self.assertEqual(soda_source._get_json("https://api.qishui.com/x"), {"ok": 1})
+
+    def test_sign_updates_cached_device_id_from_response(self):
+        soda_source._device_id = "old-device"
+        response = FakeResponse({"headers": {}, "device_id": "new-device"})
+        with mock.patch.object(soda_source._session, "post", return_value=response):
+            soda_source._sign("https://api.qishui.com/x", {"user-agent": "ua"})
+        self.assertEqual(soda_source._device_id, "new-device")
+
+    def test_resolve_by_id_returns_empty_on_upstream_error(self):
+        with mock.patch.object(soda_source, "_get_json", side_effect=RuntimeError("boom")):
+            self.assertEqual(soda_source.resolve_by_id("42"), {"url": "", "ext": ""})
+
+    def test_fetch_lyric_returns_empty_on_upstream_error(self):
+        with mock.patch.object(soda_source, "_get_json", side_effect=RuntimeError("boom")):
+            self.assertEqual(soda_source.fetch_lyric("42"), "")
 
     def test_resolve_by_id_returns_play_auth(self):
         detail_payload = {"track_player": {"url_player_info": "https://player"}}

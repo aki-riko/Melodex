@@ -32,7 +32,9 @@ if ($HostIp -ne '127.0.0.1' -and [string]::IsNullOrWhiteSpace($Token)) {
 $signer = Join-Path $PSScriptRoot 'signer.mjs'
 $arguments = @($signer, '--bdms', $BdmsDir, '--host', $HostIp, '--port', "$Port")
 if (-not [string]::IsNullOrWhiteSpace($Token)) {
-    $arguments += @('--token', $Token)
+    # signer.mjs 自己读环境变量 MELODEX_SODA_TOKEN；不走 --token 命令行，
+    # 避免 token 被回显到控制台或被本机其它进程从命令行读到。
+    $env:MELODEX_SODA_TOKEN = $Token
 }
 
 Write-Host "启动汽水签名服务: node $($arguments -join ' ')"

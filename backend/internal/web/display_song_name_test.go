@@ -52,6 +52,7 @@ func TestDisplayNameWiredIntoResponses(t *testing.T) {
 		"collection_service.go": {"displaySongName(row.Source, row.Name)", "displaySongName(track.Source, track.Name)"},
 		"play_history.go":       {"displaySongName(r.Source, r.Name)"},
 		"subsonic_search.go":    {"displaySongName(song.Source, song.Name)"},
+		"search_suggestions.go": {"displaySongName(song.Source, song.Name)"},
 	}
 	for file, needles := range checks {
 		source := readTestSource(t, file)

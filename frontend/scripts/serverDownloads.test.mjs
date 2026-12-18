@@ -118,7 +118,15 @@ assert.equal(serverCopyNeedsUpgrade({ ...losslessSong, source: 'local' }, lossyR
 assert.equal(serverCopyNeedsUpgrade({ ...losslessSong, source: 'local_music' }, lossyRecord), false);
 // 磁盘有损 + 源声明 has_lossless='1' → true
 assert.equal(serverCopyNeedsUpgrade(losslessSong, lossyRecord), true);
-// 已是无损 → false(无损之间不比体积)
+// bilibili flac 档容器是 m4a(~3Mbps): 已落盘的高码率无损 m4a 副本不应每次判成需升级重下
+const bilibiliLosslessM4aSong = { source: 'bilibili', id: 'BV1bee', name: '蜂与你', artist: 'UP主', bitrate: 3154, duration: 269, extra: { has_lossless: '1' } };
+const bilibiliM4aRecord = { source: 'bilibili', song_id: 'BV1bee', ext: 'm4a', size_bytes: 106_000_000, rel_path: '蜂与你.m4a' };
+assert.equal(serverCopyNeedsUpgrade(bilibiliLosslessM4aSong, bilibiliM4aRecord), false);
+// 在线码率缺失时也能凭磁盘估算码率(无损级)认出它是无损副本
+assert.equal(serverCopyNeedsUpgrade({ ...bilibiliLosslessM4aSong, bitrate: 0 }, bilibiliM4aRecord), false);
+// 旧的有损 m4a 副本(~128k)仍应让位并升级
+assert.equal(serverCopyNeedsUpgrade(bilibiliLosslessM4aSong, { ...bilibiliM4aRecord, size_bytes: 4_300_000 }), true);
+// 已有无损 flac → false(无损之间不比体积)
 assert.equal(serverCopyNeedsUpgrade(losslessSong, flacRecord), false);
 // 磁盘有损、源无 has_lossless,但估算码率明显偏低(mp3 128k vs 在线 320k) → true
 const lowRateRecord = { source: 'qq', song_id: 'lowrate', ext: 'mp3', size_bytes: 4_300_000, rel_path: 'a.mp3' };

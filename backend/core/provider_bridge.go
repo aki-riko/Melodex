@@ -186,7 +186,9 @@ func resolveProviderSong(source string, song *providermodel.Track, cookie string
 		return providermodel.Track{}, errors.New("song is nil")
 	}
 	if cached, ok := loadProviderSong(source, song.ID, cookie); ok {
-		return cached, nil
+		if _, usable := providerMediaFromTrack(cached); usable || strings.TrimSpace(cached.Source) != "soda" {
+			return cached, nil
+		}
 	}
 
 	// 绝不能把歌曲 ID 当成搜索关键词。
@@ -408,6 +410,11 @@ func ResolveProviderMedia(song *providermodel.Track) (ProviderMedia, error) {
 		if media, ok := providerMediaFromTrack(cached); ok {
 			return media, nil
 		}
+		// 汽水缺 play_auth 的缓存条目等于不可用(见 providerMediaFromTrack);
+		// 删掉它再回源, 否则下一步 resolveProviderSong 的缓存命中会把它又读回来。
+		if source == "soda" {
+			providerSongCache.Delete(providerSongCacheKey(source, strings.TrimSpace(song.ID), cookie))
+		}
 	}
 	if media, ok := resolveProviderMediaByID(source, song, cookie); ok {
 		return media, nil
@@ -464,6 +471,12 @@ func resolveProviderMediaByID(source string, song *providermodel.Track, cookie s
 	if urlStr == "" {
 		return ProviderMedia{}, false
 	}
+	playAuth := strings.TrimSpace(response.PlayAuth)
+	// 汽水音频是加密的: 只有 URL 没有 play_auth 等于不可用, 不能返回给调用方,
+	// 更不能写进解析缓存污染后续命中; 当作本次按 ID 取址未命中, 让调用方回退。
+	if source == "soda" && playAuth == "" {
+		return ProviderMedia{}, false
+	}
 	// 写回解析缓存: 同一首在缓存 TTL 内再播放/下载不再打上游。
 	// Extra 必须克隆后改 —— 直接改 song.Extra 会连带改到调用方的 map。
 	resolved := *song
@@ -482,14 +495,14 @@ func resolveProviderMediaByID(source string, song *providermodel.Track, cookie s
 	// play_auth 必须一起写进缓存: 汽水的解密依赖它, 漏掉就会得到一条"有地址但放不了"
 	// 的缓存记录(2026-12 生产日志里 3.8ms 的 "no soda play auth" 正是缓存命中)。
 	// 其他源没有这个字段, 空值时保持 Extra 原样。
-	if playAuth := strings.TrimSpace(response.PlayAuth); playAuth != "" {
+	if playAuth != "" {
 		if resolved.Extra == nil {
 			resolved.Extra = make(map[string]string, 1)
 		}
 		resolved.Extra["play_auth"] = playAuth
 	}
 	cacheProviderSong(resolved, cookie)
-	return ProviderMedia{URL: urlStr, PlayAuth: strings.TrimSpace(response.PlayAuth)}, true
+	return ProviderMedia{URL: urlStr, PlayAuth: playAuth}, true
 }
 
 func providerLyrics(source string, song *providermodel.Track) (string, error) {

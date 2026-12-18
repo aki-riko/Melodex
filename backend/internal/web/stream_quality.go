@@ -2,6 +2,7 @@ package web
 
 import (
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -43,6 +44,26 @@ func trackClaimsLossless(track *model.Track) bool {
 	return strings.TrimSpace(track.Extra["has_lossless"]) == "1"
 }
 
+// losslessCopyMinBitrateKbps 与前端「码率 >= 800kbps 视为无损」同一口径。
+// 无扩展名可靠判断时(如 bilibili flac 档的容器仍是 m4a), 用文件体积 ÷ 时长
+// 估算码率, 达到这个量级就按无损副本保留。
+const losslessCopyMinBitrateKbps = 800
+
+// serverCopyLooksLossless 用文件大小与曲目时长估算磁盘副本码率, 判断它是否已经是
+// 无损级(典型 m4a 无损档 1000~3000kbps; 有损 m4a/mp3 128~320kbps)。
+// 缺文件、缺时长或无法读取时返回 false(调用方保持既有保守行为)。
+func serverCopyLooksLossless(relPath string, track *model.Track) bool {
+	if track == nil || track.Duration <= 0 {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(localMusicDownloadDir(), relPath))
+	if err != nil || info.Size() <= 0 {
+		return false
+	}
+	kbps := info.Size() * 8 / int64(track.Duration) / 1000
+	return kbps >= losslessCopyMinBitrateKbps
+}
+
 // shouldStreamFromServerCopy 决定 stream=1 时是否直接发磁盘副本(而非回源)。
 // 返回 false 表示"应该先试在线源",调用方必须准备在线失败后回退到副本。
 func shouldStreamFromServerCopy(relPath string, track *model.Track) bool {
@@ -52,7 +73,9 @@ func shouldStreamFromServerCopy(relPath string, track *model.Track) bool {
 		return true
 	}
 	if trackClaimsLossless(track) {
-		return false
+		// 无损档也可能是 m4a 容器(bilibili flac 档容器实测是 m4a): 光看扩展名会把
+		// 已经落盘的无损副本当"有损"每次回源。有体积+时长时按估算码率区分。
+		return serverCopyLooksLossless(relPath, track)
 	}
 	return true
 }

@@ -317,6 +317,22 @@ func TestSearchSuggestionsUseHistoryAndCache(t *testing.T) {
 	}
 }
 
+func TestSearchCacheSuggestionsCleanBilibiliDisplayName(t *testing.T) {
+	setupUserTestDB(t)
+	payload := `{"type":"song","keyword":"蜂与你","sources":["bilibili"],"songs":[{"id":"BV1bee","source":"bilibili","name":"《蜂与你》纯享版-studio_video_1793156438498.mp4","artist":"UP主"}]}`
+	if err := db.Create(&searchCacheRow{Key: "legacy-bilibili-row", Payload: payload, CreatedAt: time.Now()}).Error; err != nil {
+		t.Fatalf("seed search cache: %v", err)
+	}
+
+	songs := suggestSearchCacheSongs("蜂与你", 10)
+	if len(songs) != 1 {
+		t.Fatalf("suggestions len=%d, songs=%+v", len(songs), songs)
+	}
+	if songs[0].Name != "《蜂与你》纯享版" {
+		t.Fatalf("suggestion name = %q, want cleaned display name", songs[0].Name)
+	}
+}
+
 // TestSearchCacheDoesNotPersistPendingSources 锁住 2026-11-27 修的真实缺陷:
 // 「还有 4 个源在后台补齐,结果会自动刷新」——但实际永远不会刷新。
 //
