@@ -58,6 +58,13 @@ var allowedPlaybackDiagnosticEvents = map[string]struct{}{
 	// 而此前的诊断通道里安卓端只有 seek_requested,没有一条启动计时,
 	// 以至于空档在哪根本无法判断。这条事件由前端在**首次真正出声**时发一次。
 	"startup_ready": {},
+	// 原生播放状态高频翻转取证(2026-12-19「听《盲选》时暂停/播放来回切换」)。
+	//
+	// 事故当晚手机主 logcat 已滚掉,MelodexPlayback 的命令日志没留住,触发源未钉死。
+	// 前端 NativePlayerProvider 检测到短时间内的状态翻转后发这条事件,计数压进
+	// reason(如 changes=6;paused_flips=6;play_when_ready_flips=6;playback_state_flips=0;...),
+	// 下次复现时服务端日志里能直接看出翻转的是 paused / playWhenReady / playbackState。
+	"state_flap": {},
 }
 
 type playbackDiagnosticRequest struct {

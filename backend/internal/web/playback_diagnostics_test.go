@@ -138,3 +138,34 @@ func TestPlaybackDiagnosticAcceptsStartupTimeline(t *testing.T) {
 		t.Fatalf("启动计时字段未被接收(说明 json tag 与结构体不同步): %+v", decoded)
 	}
 }
+
+// 原生播放状态高频翻转事件(2026-12-19 暂停/播放来回切换事故)。
+// 这条事件依赖 reason 字段承载翻转计数,必须确认接口收下且字段能解析到位。
+func TestPlaybackDiagnosticAcceptsStateFlap(t *testing.T) {
+	r := newPlaybackDiagnosticTestRouter()
+	reason := "changes=6;paused_flips=6;play_when_ready_flips=6;playback_state_flips=0;window_ms=700;last=p0/r1/b3"
+	body, err := json.Marshal(map[string]any{
+		"event": "state_flap", "source": "netease", "song_id": "2615119020",
+		"current_time": 149.2, "duration": 286.4, "paused": false, "ready_state": 3,
+		"mode": "loop", "queue_length": 80, "reason": reason,
+	})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/music/playback_diagnostics", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusNoContent, rec.Body.String())
+	}
+	var decoded playbackDiagnosticRequest
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatalf("state_flap 载荷无法解析: %v", err)
+	}
+	if decoded.Reason != reason || decoded.ReadyState != 3 || decoded.QueueLength != 80 {
+		t.Fatalf("state_flap 字段未被完整接收: %+v", decoded)
+	}
+}

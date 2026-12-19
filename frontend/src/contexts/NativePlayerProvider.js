@@ -30,6 +30,7 @@ import {
 } from './nativePlayback.js';
 import { createStartupTimeline, markStartupStage, startupDiagnosticFields } from './playerStartupTimeline.js';
 import { resolveNativePlaybackFailure } from './nativePlaybackRecovery.js';
+import { createPlaybackStateFlapDetector, formatFlapDiagnosticReason } from './playerStateFlap.js';
 import { sourceLabel } from '../utils/sourceLabels.js';
 
 const VOLUME_KEY = 'melodex_volume';
@@ -69,6 +70,9 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
   // 连点切歌守卫(见 playSequence.js):只有最后一次点歌的异步调用能推进播放。
   const playSequenceRef = useRef(null);
   if (!playSequenceRef.current) playSequenceRef.current = createPlaySequencer();
+  // 原生播放状态高频翻转检测(见 playerStateFlap.js):正常的单次暂停/切歌远达不到阈值。
+  const stateFlapDetectorRef = useRef(null);
+  if (!stateFlapDetectorRef.current) stateFlapDetectorRef.current = createPlaybackStateFlapDetector();
   const playbackRecoverySeqRef = useRef(0);
   const recoveringSongKeysRef = useRef(new Set());
   const attemptedRecoverySongKeysRef = useRef(new Set());
@@ -221,6 +225,24 @@ export default function NativePlayerProvider({ context: PlayerContext, progressC
         duration: snapshot.progress.dur,
         ...startupDiagnosticFields(startupTimelineRef.current),
       }).catch((error) => console.debug('启动计时上报失败', error));
+    }
+
+    // 暂停/播放来回切换取证:原生状态在短时间内高频翻转时把证据落到服务端日志。
+    // 不猜触发源、也不拦截命令 —— 只回答"是暂停/播放在翻,还是缓冲态在抖"(见 playerStateFlap.js)。
+    const flap = stateFlapDetectorRef.current.observe(snapshot);
+    if (flap) {
+      reportPlaybackDiagnostic({
+        event: 'state_flap',
+        source: snapshot.song?.source || '',
+        song_id: snapshot.song?.id ? String(snapshot.song.id) : '',
+        current_time: snapshot.progress.cur,
+        duration: snapshot.progress.dur,
+        paused: snapshot.isPaused,
+        ready_state: snapshot.playbackState,
+        mode: modeRef.current,
+        queue_length: queueRef.current.length,
+        reason: formatFlapDiagnosticReason(flap),
+      }).catch((error) => console.debug('状态翻转诊断上报失败', error));
     }
   }, [recordStartedSong, savePlayback]);
 
