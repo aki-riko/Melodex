@@ -158,30 +158,8 @@ func downloadTrackRoute(c *gin.Context) {
 	}
 	settings := core.GetWebSettings()
 	if request.stream {
-		if copyRelPath, ok := resolveOwnedServerCopy(c, request.track); ok {
-			// 副本优先是既定设计,但当副本是有损、而在线源明确能拿到无损时
-			// 必须让位,否则"列表显示无损、实际播放有损"永远无法自愈。
-			if shouldStreamFromServerCopy(copyRelPath, request.track) {
-				serveOwnedServerCopyPath(c, copyRelPath)
-				return
-			}
-			// 只有在线地址确认可解析时才放弃副本;否则宁可播副本也不要播不了。
-			if onlineStreamResolvable(request.track) {
-				logStreamCopyBypass(request.track, copyRelPath)
-				serveOnlineStream(c, request, settings)
-				return
-			}
-			serveOwnedServerCopyPath(c, copyRelPath)
-			return
-		}
-		// 上游偶尔给不出 Range(见 stream_cache.go 头部):这类流的响应没有
-		// Content-Length,ExoPlayer 会把 FLAC 判成不可 seek,seekTo 被静默丢弃。
-		// 已经缓存过这首歌的,直接从本地文件发,长度与 206 分段都由 ServeContent 保证。
-		if path, extension, ok := findStreamCacheFile(request.track); ok {
-			serveStreamCacheFile(c, path, extension)
-			return
-		}
-		serveOnlineStream(c, request, settings)
+		// 布局会话固定/副本/缓存/在线的选择全部在 serveStableStream(见 stream_layout.go)。
+		serveStableStream(c, request, settings)
 		return
 	}
 	switch {
