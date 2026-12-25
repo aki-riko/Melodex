@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { MonitorUp, Lock, Type, Palette, Move, Eye } from 'lucide-react';
+import { MonitorUp, Lock, Type, Palette, Move, Eye, Clock } from 'lucide-react';
 import SettingsSection, { SettingsActionButton } from './SettingsSection';
 import {
   isDesktopShell,
@@ -13,7 +13,7 @@ import {
  * 桌面歌词设置。
  *
  * 与旧 PrismQML 实现 1:1 对齐（`desktop-prismqml/qml/pages/SettingsPage.qml:44-122`）：
- * 6 项 = 显示 / 锁定 / 字体 / 字号 / 配色 / 位置。
+ * 显示 / 锁定 / 字体 / 字号 / 时间偏移 / 配色 / 位置。
  *
  * 放在**主窗口的设置页**里（旧版就在这），不是独立窗口——用户点「设置」即可看到。
  *
@@ -133,6 +133,14 @@ const DesktopLyricsSettings = () => {
   // 字号拖动：本地立即响应，松手才落盘（避免每一步都写盘）
   const [draftSize, setDraftSize] = useState(null);
   const shownSize = draftSize ?? settings?.font_size ?? 36;
+  const [draftOffset, setDraftOffset] = useState(null);
+  const shownOffset = draftOffset ?? settings?.lyric_offset_ms ?? 0;
+
+  const lyricOffsetText = useMemo(() => {
+    if (shownOffset === 0) return '当前同步';
+    const direction = shownOffset > 0 ? '延后' : '提前';
+    return `当前${direction} ${Math.abs(shownOffset / 1000).toFixed(2)} 秒`;
+  }, [shownOffset]);
 
   const positionText = useMemo(() => {
     if (!settings) return '';
@@ -251,6 +259,46 @@ const DesktopLyricsSettings = () => {
                   await commit({ font_size: value });
                 }}
               />
+            </SettingRow>
+
+            {/* 歌词时间偏移，整首统一调整，逐字歌词相对间隔保持不变 */}
+            <SettingRow
+              icon={Clock}
+              title="歌词时间偏移"
+              description={`${lyricOffsetText}。正值延后，负值提前`}
+            >
+              <div className="flex items-center gap-3">
+                <input
+                  className="w-40 accent-primary"
+                  type="range"
+                  aria-label="歌词时间偏移"
+                  min={settings.lyric_offset_min_ms}
+                  max={settings.lyric_offset_max_ms}
+                  step={settings.lyric_offset_step_ms}
+                  value={shownOffset}
+                  disabled={busy}
+                  onChange={(event) => setDraftOffset(Number(event.target.value))}
+                  onMouseUp={async (event) => {
+                    const value = Number(event.currentTarget.value);
+                    setDraftOffset(null);
+                    await commit({ lyric_offset_ms: value });
+                  }}
+                  onKeyUp={async (event) => {
+                    const value = Number(event.currentTarget.value);
+                    setDraftOffset(null);
+                    await commit({ lyric_offset_ms: value });
+                  }}
+                />
+                <SettingsActionButton
+                  disabled={busy || shownOffset === 0}
+                  onClick={async () => {
+                    setDraftOffset(null);
+                    await commit({ lyric_offset_ms: 0 }, '歌词时间已恢复同步');
+                  }}
+                >
+                  归零
+                </SettingsActionButton>
+              </div>
             </SettingRow>
 
             {/* 5. 配色方案 */}

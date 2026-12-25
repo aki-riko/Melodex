@@ -1,4 +1,4 @@
-//! 桌面歌词设置窗：本地自绘页，调整歌词的显示/锁定/字体/字号/配色/位置。
+//! 桌面歌词设置窗：本地自绘页，调整歌词的显示/锁定/字体/字号/时间偏移/配色/位置。
 //!
 //! 它与主窗口职责分离：主窗口加载线上站点、不持有任何本地权限；
 //! 只有这个本地页（和歌词窗）能调用本地命令。
@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 pub const SETTINGS_WINDOW: &str = "settings";
 
 /// 创建歌词设置窗。`visible=false` 时后台创建，等待用户从托盘打开。
-/// 尺寸按「6 行设置 + 说明」留足，太窄会把每行挤成两行。
+/// 尺寸按「7 行设置 + 说明」留足，太窄会把每行挤成两行。
 pub fn create_settings_window(app: &AppHandle, visible: bool) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, SETTINGS_WINDOW, WebviewUrl::App("index.html".into()))
         .title("Melodex 桌面歌词设置")

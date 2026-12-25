@@ -1,7 +1,6 @@
 // 桌面歌词设置页。
 //
-// 6 项与旧 PrismQML 实现（desktop-prismqml/qml/pages/SettingsPage.qml:44-122）逐项对齐：
-//   显示桌面歌词 / 锁定桌面歌词 / 字体预设 / 歌词字号 / 配色方案 / 桌面歌词位置
+// 设置项与旧 PrismQML 实现（desktop-prismqml/qml/pages/SettingsPage.qml:44-122）对齐，另有时间偏移。
 //
 // 设置的唯一真相源在 Rust 侧（`lyrics_settings.rs`），本页只负责渲染与提交补丁。
 // 提交 `lyrics_settings_update` 时只带**改动的那个字段**，其它字段由壳侧保留。
@@ -16,6 +15,9 @@ const lockedToggle = document.getElementById('setting-locked');
 const fontSelect = document.getElementById('setting-font');
 const sizeRange = document.getElementById('setting-size');
 const sizeLabel = document.getElementById('font-size-label');
+const offsetRange = document.getElementById('setting-offset');
+const offsetLabel = document.getElementById('lyric-offset-label');
+const resetOffsetButton = document.getElementById('reset-lyric-offset');
 const colorSelect = document.getElementById('setting-color');
 const positionLabel = document.getElementById('position-label');
 const resetButton = document.getElementById('reset-position');
@@ -34,6 +36,13 @@ const setFeedback = (message, type = '') => {
 const describePosition = (settings) => {
   if (!settings.position_set) return '解锁后拖动歌词窗口即可自动保存';
   return `已保存到 ${settings.position_x}, ${settings.position_y}`;
+};
+
+const describeLyricOffset = (offsetMs) => {
+  const value = Number(offsetMs) || 0;
+  if (value === 0) return '当前同步';
+  const direction = value > 0 ? '延后' : '提前';
+  return `${direction} ${Math.abs(value / 1000).toFixed(2)} 秒`;
 };
 
 /** 渲染一份设置快照到全部控件。 */
@@ -71,6 +80,12 @@ const render = (settings) => {
   sizeRange.max = String(settings.font_size_max ?? 64);
   sizeRange.value = String(settings.font_size);
   sizeLabel.textContent = `当前 ${settings.font_size} px`;
+
+  offsetRange.min = String(settings.lyric_offset_min_ms);
+  offsetRange.max = String(settings.lyric_offset_max_ms);
+  offsetRange.step = String(settings.lyric_offset_step_ms);
+  offsetRange.value = String(settings.lyric_offset_ms);
+  offsetLabel.textContent = describeLyricOffset(settings.lyric_offset_ms);
 
   positionLabel.textContent = describePosition(settings);
 
@@ -148,6 +163,25 @@ sizeRange.addEventListener('change', () => {
 colorSelect.addEventListener('change', () => {
   if (suppressEvents) return;
   commit({ color_scheme: colorSelect.value }, `配色已切换为 ${colorSelect.value}`);
+});
+
+offsetRange.addEventListener('input', () => {
+  if (suppressEvents) return;
+  offsetLabel.textContent = describeLyricOffset(Number(offsetRange.value));
+});
+
+offsetRange.addEventListener('change', () => {
+  if (suppressEvents) return;
+  const value = Number(offsetRange.value);
+  const successMessage = value === 0
+    ? '歌词时间已恢复同步'
+    : `歌词时间已${describeLyricOffset(value)}`;
+  commit({ lyric_offset_ms: value }, successMessage);
+});
+
+resetOffsetButton.addEventListener('click', () => {
+  if (suppressEvents) return;
+  commit({ lyric_offset_ms: 0 }, '歌词时间已恢复同步');
 });
 
 resetButton.addEventListener('click', async () => {

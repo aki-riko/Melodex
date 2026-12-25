@@ -89,6 +89,12 @@ assert.equal(
   '滑块位移必须与原生开关一致（translate-x-6）',
 );
 
+assert.match(lyricsSettings, /title="歌词时间偏移"/);
+assert.match(lyricsSettings, /min=\{settings\.lyric_offset_min_ms\}/);
+assert.match(lyricsSettings, /max=\{settings\.lyric_offset_max_ms\}/);
+assert.match(lyricsSettings, /step=\{settings\.lyric_offset_step_ms\}/);
+assert.match(lyricsSettings, /commit\(\{ lyric_offset_ms: value \}\)/);
+assert.match(lyricsSettings, /commit\(\{ lyric_offset_ms: 0 \}, '歌词时间已恢复同步'\)/);
 console.log(
-  '桌面歌词设置开关契约通过：复用 switch-knob、无绝对定位、结构与 Settings.js 原生开关一致。',
+  '桌面歌词设置开关与时间偏移契约通过：复用原生开关，偏移可调节、持久化并归零。',
 );

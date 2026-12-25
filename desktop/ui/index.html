@@ -16,7 +16,7 @@
         </div>
       </header>
 
-      <!-- 与旧实现 SettingsPage.qml 的「桌面歌词」分组逐项对齐，共 6 项 -->
+      <!-- 与旧实现 SettingsPage.qml 的「桌面歌词」分组逐项对齐，并加入本地时间校准 -->
       <section class="card" aria-labelledby="lyrics-title">
         <h2 id="lyrics-title">桌面歌词</h2>
 
@@ -56,6 +56,18 @@
             <span class="row-hint" id="font-size-label">当前 36 px</span>
           </div>
           <input id="setting-size" class="control range" type="range" step="1" />
+        </div>
+
+        <div class="row">
+          <div class="row-text">
+            <span class="row-title">歌词时间偏移</span>
+            <span class="row-hint" id="lyric-offset-label">当前同步</span>
+            <span class="row-hint">正值延后，负值提前</span>
+          </div>
+          <div class="offset-controls">
+            <input id="setting-offset" class="control range" type="range" aria-label="歌词时间偏移" />
+            <button id="reset-lyric-offset" class="secondary" type="button">归零</button>
+          </div>
         </div>
 
         <div class="row">

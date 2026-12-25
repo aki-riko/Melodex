@@ -163,7 +163,7 @@ export const attachLyricsCommandBridge = (handlers, options = {}) => {
 
 // ---------- 桌面歌词设置（主窗口「设置」页用）----------
 //
-// 与旧 PrismQML 实现对齐：那 6 项设置放在**主窗口的设置页**（SettingsPage.qml），
+// 与旧 PrismQML 实现对齐的设置放在**主窗口的设置页**（SettingsPage.qml），
 // 不是独立窗口——用户点「设置」就能看到。这里给网页侧提供同样的读写入口。
 //
 // 权限说明：只有 `lyrics_settings_get` / `lyrics_settings_update` 两条对主窗口开放，

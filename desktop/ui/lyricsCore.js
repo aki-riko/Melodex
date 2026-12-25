@@ -12,6 +12,10 @@ export const desktopLyricsDeviceWebSocketURL = (baseURL) => {
   return url.toString();
 };
 
+/** 正值让歌词延后，负值让歌词提前；逐字与行级时间共用这一个播放位置。 */
+export const lyricPositionWithOffset = (position, offsetMs) =>
+  Math.max(0, position - offsetMs / 1000);
+
 /**
  * 当前时间对应的歌词行索引 —— 复刻 `Lyrics.cpp:currentLyricIndex`。
  *

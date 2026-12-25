@@ -17,6 +17,7 @@ import {
   advanceLyricsAnchor,
   lineProgress as coreLineProgress,
   lyricFrame,
+  lyricPositionWithOffset,
 } from './lyricsCore.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -93,6 +94,7 @@ let settings = {
   visible: true,
   click_through: true,
   font_size: FONT_SIZE_DEFAULT,
+  lyric_offset_ms: 0,
   color_scheme: '珊瑚绯',
   played_color: '#FFC6C6',
   unplayed_color: '#EEEEEE',
@@ -114,9 +116,13 @@ const trackKey = (track) => (track ? `${track.source || ''}|${track.id || ''}` :
 
 /** 旧实现 Player.visualPosition()：暂停时用上报位置，播放时按帧插值。 */
 const effectivePosition = () => {
-  if (playback.paused) return playback.position;
-  const elapsed = Math.max(0, performance.now() - playback.receivedAt) / 1000;
-  return Math.min(playback.duration || Number.MAX_SAFE_INTEGER, playback.position + elapsed);
+  const position = playback.paused
+    ? playback.position
+    : Math.min(
+      playback.duration || Number.MAX_SAFE_INTEGER,
+      playback.position + Math.max(0, performance.now() - playback.receivedAt) / 1000,
+    );
+  return lyricPositionWithOffset(position, Number(settings.lyric_offset_ms) || 0);
 };
 
 // ---------- 设置应用 ----------

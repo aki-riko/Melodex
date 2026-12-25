@@ -1,4 +1,4 @@
-//! 桌面歌词的用户设置（显示开关/锁定/字体/字号/配色/位置）。
+//! 桌面歌词的用户设置（显示开关/锁定/字体/字号/时间偏移/配色/位置）。
 //!
 //! ## 为什么放在 Rust 侧
 //!
@@ -36,6 +36,10 @@ pub const SETTINGS_EVENT: &str = "melodex:lyrics-settings";
 pub const FONT_SIZE_MINIMUM: u32 = 20;
 pub const FONT_SIZE_MAXIMUM: u32 = 64;
 pub const DEFAULT_FONT_SIZE: u32 = 36;
+
+pub const LYRIC_OFFSET_MINIMUM_MS: i32 = -5_000;
+pub const LYRIC_OFFSET_MAXIMUM_MS: i32 = 5_000;
+pub const LYRIC_OFFSET_STEP_MS: i32 = 50;
 
 /// 设置文件的结构版本。
 ///
@@ -85,6 +89,8 @@ pub struct LyricsSettings {
     pub font_preset: String,
     /// 主行字号，20..64。
     pub font_size: u32,
+    /// 歌词相对播放位置的延后量，毫秒；负值表示提前。
+    pub lyric_offset_ms: i32,
     /// 配色方案名（`COLOR_SCHEMES` 的键）。
     pub color_scheme: String,
     /// 是否保存过位置。false 表示用默认位置（水平居中、垂直 76%）。
@@ -117,6 +123,7 @@ impl Default for LyricsSettings {
             click_through: false,
             font_preset: DEFAULT_FONT_PRESET.to_string(),
             font_size: DEFAULT_FONT_SIZE,
+            lyric_offset_ms: 0,
             color_scheme: DEFAULT_COLOR_SCHEME.to_string(),
             position_set: false,
             position_x: 0,
@@ -145,6 +152,9 @@ impl LyricsSettings {
             self.color_scheme = DEFAULT_COLOR_SCHEME.to_string();
         }
         self.font_size = self.font_size.clamp(FONT_SIZE_MINIMUM, FONT_SIZE_MAXIMUM);
+        self.lyric_offset_ms = self
+            .lyric_offset_ms
+            .clamp(LYRIC_OFFSET_MINIMUM_MS, LYRIC_OFFSET_MAXIMUM_MS);
         self
     }
 
@@ -181,6 +191,9 @@ pub struct LyricsSettingsView {
     pub font_presets: Vec<FontPresetItem>,
     pub font_size_min: u32,
     pub font_size_max: u32,
+    pub lyric_offset_min_ms: i32,
+    pub lyric_offset_max_ms: i32,
+    pub lyric_offset_step_ms: i32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -211,6 +224,9 @@ impl From<LyricsSettings> for LyricsSettingsView {
                 .collect(),
             font_size_min: FONT_SIZE_MINIMUM,
             font_size_max: FONT_SIZE_MAXIMUM,
+            lyric_offset_min_ms: LYRIC_OFFSET_MINIMUM_MS,
+            lyric_offset_max_ms: LYRIC_OFFSET_MAXIMUM_MS,
+            lyric_offset_step_ms: LYRIC_OFFSET_STEP_MS,
             settings,
         }
     }
@@ -330,6 +346,7 @@ pub struct LyricsSettingsPatch {
     pub click_through: Option<bool>,
     pub font_preset: Option<String>,
     pub font_size: Option<u32>,
+    pub lyric_offset_ms: Option<i32>,
     pub color_scheme: Option<String>,
     pub position_set: Option<bool>,
     pub position_x: Option<i32>,
@@ -349,6 +366,9 @@ impl LyricsSettingsPatch {
         }
         if let Some(value) = self.font_size {
             settings.font_size = value;
+        }
+        if let Some(value) = self.lyric_offset_ms {
+            settings.lyric_offset_ms = value;
         }
         if let Some(value) = &self.color_scheme {
             settings.color_scheme = value.clone();
@@ -457,6 +477,7 @@ mod tests {
             "默认必须可交互，否则控制条永远不出现"
         );
         assert_eq!(settings.font_size, 36);
+        assert_eq!(settings.lyric_offset_ms, 0);
         assert_eq!(settings.color_scheme, "珊瑚绯");
         assert_eq!(settings.font_preset, "微软雅黑");
         assert!(!settings.position_set, "未拖动过就不该有保存位置");
@@ -533,6 +554,7 @@ mod tests {
         let settings: LyricsSettings = serde_json::from_str(raw).expect("缺字段应能解析");
         let clean = settings.sanitized();
         assert_eq!(clean.font_size, 44);
+        assert_eq!(clean.lyric_offset_ms, 0, "旧设置缺少偏移时必须保持同步");
         assert_eq!(clean.color_scheme, "雾银");
         // 未出现的字段用默认值，而不是 0 / false。
         assert!(clean.visible);
@@ -581,6 +603,9 @@ mod tests {
         assert_eq!(view.font_presets.len(), 6);
         assert_eq!(view.font_size_min, 20);
         assert_eq!(view.font_size_max, 64);
+        assert_eq!(view.lyric_offset_min_ms, -5_000);
+        assert_eq!(view.lyric_offset_max_ms, 5_000);
+        assert_eq!(view.lyric_offset_step_ms, 50);
         assert_eq!(view.played_color, "#FFC6C6");
         assert_eq!(view.unplayed_color, "#EEEEEE");
     }
@@ -598,10 +623,12 @@ mod tests {
 
         let patch = LyricsSettingsPatch {
             font_size: Some(48),
+            lyric_offset_ms: Some(250),
             ..Default::default()
         };
         let updated = patch.apply_to(base);
         assert_eq!(updated.font_size, 48);
+        assert_eq!(updated.lyric_offset_ms, 250);
         assert_eq!(updated.color_scheme, "藤影", "未传的配色不该被重置");
         assert!(updated.position_set, "未传的位置标记不该被重置");
         assert_eq!(updated.position_x, 100);
@@ -616,6 +643,27 @@ mod tests {
         };
         let updated = patch.apply_to(LyricsSettings::default());
         assert_eq!(updated.font_size, FONT_SIZE_MAXIMUM);
+    }
+
+    #[test]
+    fn lyric_offset_is_clamped_to_supported_range() {
+        let too_late = LyricsSettings {
+            lyric_offset_ms: i32::MAX,
+            ..Default::default()
+        };
+        let too_early = LyricsSettings {
+            lyric_offset_ms: i32::MIN,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            too_late.sanitized().lyric_offset_ms,
+            LYRIC_OFFSET_MAXIMUM_MS
+        );
+        assert_eq!(
+            too_early.sanitized().lyric_offset_ms,
+            LYRIC_OFFSET_MINIMUM_MS
+        );
     }
 
     #[test]

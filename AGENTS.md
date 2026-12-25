@@ -478,7 +478,7 @@ lyrics_reset_position / lyrics_save_position / lyrics_push_state / lyrics_send_c
 - 设置窗(原配对窗)**不自动弹出**,需从托盘「桌面歌词设置…」打开。
   配对命令(`pair_device`/`clear_pairing` 等)为兼容历史凭据保留,但设置页已不再提供配对 UI。
 
-### 桌面歌词设置(2026-11 补齐,旧实现的 6 项)
+### 桌面歌词设置(旧实现的 6 项 + 时间偏移校准)
 
 `lyrics_settings.rs` 是**唯一真相源**(落 `desktop-lyrics-settings.json`),三个窗口共用:
 
@@ -490,6 +490,8 @@ lyrics_reset_position / lyrics_save_position / lyrics_push_state / lyrics_send_c
   localStorage 会各写各的、还会随窗口销毁而丢。**不要再往 `overlay.js` 加 localStorage。**
 - 8 套配色 / 6 种字体清单只存在 Rust 侧(`COLOR_SCHEMES` / `FONT_PRESETS`),
   有单测逐条对照 `desktop-prismqml/melodex_desktop/config.py`;**JS 侧不得再抄一份**。
+- `lyric_offset_ms` 是歌词窗唯一的统一时间偏移,正值延后、负值提前;范围与 50ms 步长由 Rust 快照提供,
+  行选择与逐字填色共用调整后播放位置。
 - 更新走**补丁语义**(只传改动字段),避免设置页各项互相覆盖、也避免以后加字段时被默默重置。
 - 写盘失败时**不改缓存、不广播**,让 UI 能如实回滚 —— 不许出现「界面改了、实际没保存」。
 - **「关闭歌词」必须走持久化开关**(`visible`),不能复用 `set_overlay_visible`:

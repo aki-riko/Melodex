@@ -1,7 +1,7 @@
 // 桌面歌词设置契约测试。
 //
 // 这些断言锁住的是「与旧 PrismQML 实现对齐」这件事本身：
-// 8 套配色 / 6 种字体 / 字号范围 / 5 个控制按钮 / 设置项清单。
+// 8 套配色 / 6 种字体 / 字号范围 / 5 个控制按钮 / 设置项清单与歌词时间偏移。
 // 任何一项被悄悄改动，这里会先红，而不是等用户发现「和以前不一样了」。
 //
 // Rust 侧那份清单由 `cargo test` 的 lyrics_settings 单测覆盖；
@@ -504,15 +504,17 @@ test('锁定/关闭按钮走本机设置，不发给主窗口页面', () => {
   assert.match(overlayJs, /\['prev', 'toggle', 'next'\]\.includes\(command\)/);
 });
 
-// ---------- 设置页：6 项必须齐全 ----------
+// ---------- 设置页：原有项目与时间偏移必须齐全 ----------
 
-test('设置页 6 项齐全且顺序对齐旧实现', () => {
-  const ids = [...settingsHtml.matchAll(/id="(setting-[a-z]+|reset-position)"/g)].map((m) => m[1]);
+test('设置页原有项目保留，时间偏移滑块与归零按钮齐全', () => {
+  const ids = [...settingsHtml.matchAll(/id="(setting-[a-z]+|reset-position|reset-lyric-offset)"/g)].map((m) => m[1]);
   assert.deepEqual(ids, [
     'setting-visible',
     'setting-locked',
     'setting-font',
     'setting-size',
+    'setting-offset',
+    'reset-lyric-offset',
     'setting-color',
     'reset-position',
   ]);
@@ -532,6 +534,14 @@ test('字号滑块范围与步长来自壳侧，不在这里硬编码 20/64', ()
   assert.match(settingsJs, /sizeRange\.max = String\(settings\.font_size_max/);
   // 步长写在 HTML 上（1px 一档，与旧实现 stepSize: 1 一致）
   assert.match(settingsHtml, /id="setting-size"[^>]*step="1"/, '滑块必须是 1px 步长');
+});
+
+test('歌词偏移滑块范围与步长来自壳侧并按松手提交', () => {
+  assert.match(settingsJs, /offsetRange\.min = String\(settings\.lyric_offset_min_ms\)/);
+  assert.match(settingsJs, /offsetRange\.max = String\(settings\.lyric_offset_max_ms\)/);
+  assert.match(settingsJs, /offsetRange\.step = String\(settings\.lyric_offset_step_ms\)/);
+  assert.match(settingsJs, /offsetRange\.addEventListener\('change'[\s\S]*?commit\(\{ lyric_offset_ms: value \}/);
+  assert.match(settingsJs, /resetOffsetButton\.addEventListener\('click'[\s\S]*?lyric_offset_ms: 0/);
 });
 
 test('设置页每次只提交改动的字段（补丁语义）', () => {

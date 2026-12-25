@@ -12,6 +12,7 @@ import {
   lineProgress,
   lyricFrame,
   lyricIndexAt,
+  lyricPositionWithOffset,
   lyricWordFill,
   secondaryLyricIndex,
 } from './lyricsCore.js';
@@ -38,6 +39,12 @@ test('WebSocket 地址按站点根派生', () => {
     desktopLyricsDeviceWebSocketURL('http://127.0.0.1:8329/'),
     'ws://127.0.0.1:8329/rest/desktop-lyrics/device',
   );
+});
+
+test('歌词时间偏移：正值延后、负值提前，并在开头归零', () => {
+  assert.equal(lyricPositionWithOffset(10, 500), 9.5, '正值让歌词延后 500ms');
+  assert.equal(lyricPositionWithOffset(10, -500), 10.5, '负值让歌词提前 500ms');
+  assert.equal(lyricPositionWithOffset(0.2, 500), 0, '延后不能产生负播放位置');
 });
 
 test('行索引：基础边界', () => {

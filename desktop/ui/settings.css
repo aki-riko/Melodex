@@ -139,6 +139,17 @@ h2 {
   accent-color: #60cdff;
 }
 
+.offset-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.offset-controls .control.range {
+  width: 154px;
+  min-width: 154px;
+}
+
 select.control {
   cursor: pointer;
 }
@@ -273,6 +284,15 @@ button:disabled {
 
   .control,
   .control.range {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .offset-controls {
+    width: 100%;
+  }
+
+  .offset-controls .control.range {
     width: 100%;
     min-width: 0;
   }
