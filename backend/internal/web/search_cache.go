@@ -37,7 +37,11 @@ const searchCacheBackgroundRefreshRows = 20
 // rank-v11: bilibili 歌名剥掉 -studio_video_<数字> 段与结尾 .mp4(2026-12-17,
 // provider 侧 song_to_payload)。形状没变, 但旧行会在 24h 内继续返回带导出残留的
 // 旧歌名, 看起来像歌名修复没部署成功 —— 与 v9/v10 同一类, bump 使旧行整体失配。
-const searchRankingCacheVersion = "rank-v11"
+// rank-v12: QQ 搜索不再丢弃取不到地址的行(is_invalid=true 保留, 2026-12-27) +
+// 查询点名歌手时 DJ/改编版豁免翻唱降权(coverPenalty)。两者都改变**成员与顺序**:
+// 旧行里 VIP 原版整行缺失、孟子坤的 DJ 版被压在 30 名开外 —— 不 bump 的话
+// 旧行(TTL 24h)会让修复在一天内看起来完全没生效。
+const searchRankingCacheVersion = "rank-v12"
 
 // native-v4: 网易接上了原生歌词片段检索(netease_source.py, type=1006), 歌词搜索结果
 // 的形状/来源都变了; 同理不 bump 的话旧行会在 24h 内继续返回"只有 QQ 命中 + 其余源歌名

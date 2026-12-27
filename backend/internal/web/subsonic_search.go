@@ -565,8 +565,15 @@ func upstreamRankScore(song model.Track) int {
 // coverPenalty 翻唱/演奏/改编版的降权惩罚。无"原唱"元数据时,靠歌名/艺人里的
 // 特征词近似识别非原唱版本(Cover/翻唱/钢琴版/手指弹奏/演奏曲/伴奏/remix/DJ 等),
 // 减分让原唱版排到这些版本前面。惩罚分调得比本地相关性档位大,确保跨档压制。
-func coverPenalty(song model.Track) int {
+//
+// ★ queryMentionsArtist 点名了该行歌手时**豁免**(2026-12-27):用户搜
+// 「晚枫歌 孟子坤」时,"孟子坤"已经表达了"要听这个人的版本",此时他本人的
+// DJ/改编版不该再按"他人翻唱"罚 —— 实测这些行因 -1200 压到 30 名开外,
+// 而标题里塞了歌手名的他人翻唱白拿完全匹配分冲到第 2。判据复用现成的
+// queryMentionsArtist(与同名收敛同一套分词),不另造规则。
+func coverPenalty(song model.Track, query string) int {
 	hay := strings.ToLower(song.Name + " " + song.Artist)
+	exempt := queryMentionsArtist(query, song.Artist)
 	// 强特征(明显非原唱):钢琴/伴奏/演奏/纯音乐/手指弹奏等,重罚。
 	strongMarkers := []string{
 		"cover", "翻唱", "钢琴版", "钢琴", "手指弹奏", "演奏曲", "演奏版", "伴奏",
@@ -575,6 +582,9 @@ func coverPenalty(song model.Track) int {
 	}
 	for _, m := range strongMarkers {
 		if strings.Contains(hay, m) {
+			if exempt {
+				return 0
+			}
 			return 1200 // 大于本地完全匹配档(1000),确保翻唱被压到原唱后
 		}
 	}
@@ -582,6 +592,9 @@ func coverPenalty(song model.Track) int {
 	weakMarkers := []string{"live", "现场", "翻自", "(翻", "（翻"}
 	for _, m := range weakMarkers {
 		if strings.Contains(hay, m) {
+			if exempt {
+				return 0
+			}
 			return 300
 		}
 	}
@@ -644,7 +657,7 @@ func combinedScore(song model.Track, query string) int {
 	if local >= 1000 && bonus == 0 {
 		local = 600
 	}
-	return local + rank + bonus - coverPenalty(song)
+	return local + rank + bonus - coverPenalty(song, query)
 }
 
 func isExactTitleMatch(song model.Track, query string) bool {

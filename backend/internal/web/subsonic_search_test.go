@@ -627,3 +627,32 @@ func TestSortByPlayabilityKeepsOriginalWithinTier(t *testing.T) {
 			songs[len(songs)-1].ID, songIDs(songs))
 	}
 }
+
+// 查询点名了某位歌手时,该歌手本人的 DJ/改编版不再吃翻唱降权(2026-12-27)。
+// 真实场景:搜「晚枫歌 孟子坤」,QQ 第 1 名是原版但取不到地址被标 invalid,
+// 他的 DJ 版因 coverPenalty=-1200 压到 30 名开外;而标题里塞了歌手名的
+// 他人翻唱(歌名="晚枫歌 孟子坤")白拿完全匹配分冲到第 2。豁免后,
+// 「孟子坤 (DJ 版)」与「他人 DJ 版」的相对惩罚差恢复为零,由相关性正常决出。
+func TestCoverPenaltyExemptWhenQueryMentionsArtist(t *testing.T) {
+	query := "晚枫歌 孟子坤"
+	mzkDJ := model.Track{Name: "晚枫歌 (DJ KrixLee版)", Artist: "孟子坤",
+		Extra: map[string]string{"_rank": "1"}}
+	otherDJ := model.Track{Name: "晚枫歌 (DJ KrixLee版)", Artist: "薯片啾啾",
+		Extra: map[string]string{"_rank": "5"}}
+
+	if got := coverPenalty(mzkDJ, query); got != 0 {
+		t.Fatalf("查询点名孟子坤时,MZK 的 DJ 版不应吃降权, 实际 %d", got)
+	}
+	if got := coverPenalty(otherDJ, query); got != 1200 {
+		t.Fatalf("未点名的他人 DJ 版仍应吃 1200 降权, 实际 %d", got)
+	}
+	// 反证:查询不含歌手时,DJ 版照旧被罚 —— 豁免只影响"用户点名了这个人"的场景。
+	if got := coverPenalty(mzkDJ, "晚枫歌"); got != 1200 {
+		t.Fatalf("查询未点名孟子坤时 DJ 版仍应吃 1200, 实际 %d", got)
+	}
+	// 弱特征同样豁免(Live 版)。
+	live := model.Track{Name: "晚枫歌 (Live)", Artist: "孟子坤"}
+	if got := coverPenalty(live, query); got != 0 {
+		t.Fatalf("点名歌手的 Live 版不应吃 300 轻罚, 实际 %d", got)
+	}
+}

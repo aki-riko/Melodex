@@ -329,12 +329,19 @@ class QQSourceTests(unittest.TestCase):
         )
         self.assertTrue(all(isinstance(value, str) for value in song["extra"].values()))
 
-    def test_unplayable_songs_are_dropped_with_warning(self):
+    def test_unplayable_songs_are_kept_marked_invalid(self):
+        # 2026-12-27 改:取不到地址的行不再丢弃,与 netease_source 口径一致
+        # (is_invalid=true,前端验活隐藏死链)。真实事故:搜「晚枫歌 孟子坤」时
+        # QQ 第 1 名的原版是 VIP 曲、匿名取不到 vkey,整行被丢 → 用户看到的全是翻唱。
         items = [song_item("AAA"), song_item("BBB")]
         backend = FakeBackend(items, purl_by_quality={"quality": "M500", "mid": "AAA"})
         with self.assertLogs("provider_bridge.qq_source", level="WARNING") as captured:
             songs = self.run_search(backend, limit=5)
-        self.assertEqual([song["id"] for song in songs], ["AAA"])
+        self.assertEqual([song["id"] for song in songs], ["AAA", "BBB"])
+        by_id = {song["id"]: song for song in songs}
+        self.assertFalse(by_id["AAA"]["is_invalid"])
+        self.assertTrue(by_id["BBB"]["is_invalid"])
+        self.assertEqual(by_id["BBB"]["url"], "")
         self.assertTrue(any("未取得下载地址" in line for line in captured.output))
 
     def test_rate_limited_search_warns_and_returns_empty(self):
@@ -483,11 +490,13 @@ class QQSourceTests(unittest.TestCase):
         backend = FakeBackend([song_item("AAA")], purl_by_quality={"quality": "M500"}, purl_plan=[[], []])
         with self.assertLogs("provider_bridge.qq_source", level="WARNING") as captured:
             songs = self.run_search(backend, cookie=expired, limit=5)
-        self.assertEqual(songs, [])
         self.assertEqual(len(backend.vkey_calls), 2)
         switches = [line for line in captured.output if "切换" in line]
         self.assertEqual(len(switches), 1, "不应在最后一次尝试后宣称还要切换")
         self.assertTrue(any("都未取得任何下载地址" in line for line in captured.output))
+        # 取不到地址的行保留为 invalid(不再丢弃),但整次搜索无可播时必须有汇总日志。
+        self.assertEqual(len(songs), 1)
+        self.assertTrue(songs[0]["is_invalid"])
         self.assertTrue(
             any("搜索没有任何可播歌曲" in line for line in captured.output),
             "整次搜索无结果时必须留下汇总日志",

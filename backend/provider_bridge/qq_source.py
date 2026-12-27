@@ -978,7 +978,7 @@ def _lyrics_for(items: list[dict[str, Any]], cookie: str) -> dict[str, tuple[str
 def _payload(
     item: dict[str, Any],
     rank: int,
-    resolved: tuple[str, str, str],
+    resolved: tuple[str, str, str] | None,
     lyric: str,
     lyric_verbatim: bool = False,
 ) -> dict[str, Any]:
@@ -991,7 +991,10 @@ def _payload(
         strict_string(singer.get("name")) for singer in singers
         if isinstance(singer, dict) and strict_string(singer.get("name"))
     )
-    quality_code, ext, download_url = resolved
+    if resolved is None:
+        quality_code = ext = download_url = ""
+    else:
+        quality_code, ext, download_url = resolved
     size_key, nominal_bitrate = next(
         ((key, nominal) for code, _ext, key, nominal in QUALITY_LADDER if code == quality_code),
         ("", 0),
@@ -1033,7 +1036,7 @@ def _payload(
         "cover": COVER_BASE.format(album_mid) if album_mid else "",
         "link": "",
         "extra": extra,
-        "is_invalid": False,
+        "is_invalid": not download_url,
         "is_vip": False,
     }
 
@@ -1124,17 +1127,20 @@ def search(
     missing = [mid for mid in mids if mid not in resolved]
     lyrics = _lyrics_for([item for item in items if strict_string(item.get("mid")) in resolved], cookie)
 
+    # ★ 取不到地址的行**不再丢弃**,与 netease_source 的口径一致(is_invalid=true,
+    #   前端验活隐藏死链)。2026-12-27 真实事故:VIP 曲匿名拿不到 vkey,整行被丢,
+    #   搜「晚枫歌 孟子坤」时 QQ 第 1 名的原版《晚枫歌/孟子坤》从结果里消失 ——
+    #   用户看到的是"别人的翻唱霸榜"。丢弃 vs 标记 invalid 的区别在于:
+    #   丢弃让"有这首歌但这次没拿到地址"与"上游没有这首歌"不可区分。
     songs: list[dict[str, Any]] = []
     for rank, item in enumerate(items):
         mid = strict_string(item.get("mid"))
         quality = resolved.get(mid)
-        if quality is None:
-            continue
         lyric, lyric_verbatim = lyrics.get(mid, ("", False))
         songs.append(_payload(item, rank, quality, lyric, lyric_verbatim))
 
     LOGGER.info(
-        "[qq] 搜索 keyword=%r limit=%d 候选=%d 可播=%d 丢弃=%d 模式=%s code=%s 凭证=%s 耗时=%.2fs",
+        "[qq] 搜索 keyword=%r limit=%d 候选=%d 可播=%d 无地址=%d 模式=%s code=%s 凭证=%s 耗时=%.2fs",
         keyword, limit, len(mids), len(playable), len(missing), mode, code,
         state["summary"], time.monotonic() - started,
     )
@@ -1144,7 +1150,7 @@ def search(
             len(missing), len(mids), keyword, state["summary"],
             ", 请刷新 QQ 会员凭证以恢复高音质" if state["expired"] or not state["has_key"] else "",
         )
-    if not songs:
+    if not playable:
         LOGGER.warning(
             "[qq] 本次搜索没有任何可播歌曲 keyword=%r 凭证=%s", keyword, state["summary"]
         )
@@ -1152,7 +1158,7 @@ def search(
         keyword=keyword, limit=limit, state=state, code=code, started=started,
         search_type=search_type,
         candidates=len(mids), playable=len(playable), dropped=len(missing), mode=mode,
-        empty_reason="" if songs else "没有任何歌曲取得下载地址",
+        empty_reason="" if playable else "没有任何歌曲取得下载地址",
     )
     return songs
 
